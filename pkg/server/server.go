@@ -1,0 +1,441 @@
+package server
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"log"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"sync/atomic"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/llarco/water-sources/pkg/geocode"
+	"github.com/llarco/water-sources/pkg/ingest"
+)
+
+// Server hosts the Water Sources HTTP API and static React SPA.
+type Server struct {
+	pool           *pgxpool.Pool
+	geocoder       *geocode.Client
+	ingestor       *ingest.Runner
+	staticDir      string
+	ingestCounties []string
+
+	httpRequests  atomic.Int64
+	lookupQueries atomic.Int64
+}
+
+// New creates a configured Server.
+func New(pool *pgxpool.Pool, ingestor *ingest.Runner, staticDir string, ingestCounties []string) *Server {
+	return &Server{
+		pool:           pool,
+		geocoder:       geocode.NewClient(),
+		ingestor:       ingestor,
+		staticDir:      staticDir,
+		ingestCounties: ingestCounties,
+	}
+}
+
+// Handler returns the root http.Handler.
+func (s *Server) Handler() http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /healthz", s.handleHealthz)
+	mux.HandleFunc("GET /metrics", s.handleMetrics)
+	mux.HandleFunc("GET /api/status", s.handleStatus)
+	mux.HandleFunc("GET /api/overview", s.handleOverview)
+	mux.HandleFunc("GET /api/lookup", s.handleLookup)
+	mux.HandleFunc("GET /api/system/{pwsid}", s.handleSystem)
+	mux.HandleFunc("GET /api/suggest", s.handleSuggest)
+	mux.HandleFunc("POST /api/ingest", s.handleTriggerIngest)
+	mux.HandleFunc("/", s.handleSPA)
+
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		s.httpRequests.Add(1)
+		mux.ServeHTTP(w, r)
+	})
+}
+
+func writeJSON(w http.ResponseWriter, status int, payload any) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(payload)
+}
+
+func writeError(w http.ResponseWriter, status int, msg string) {
+	writeJSON(w, status, map[string]string{"error": msg})
+}
+
+func (s *Server) handleHealthz(w http.ResponseWriter, r *http.Request) {
+	ctx, cancel := context.WithTimeout(r.Context(), 3*time.Second)
+	defer cancel()
+	if err := s.pool.Ping(ctx); err != nil {
+		writeError(w, http.StatusServiceUnavailable, "postgres unavailable: "+err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"status": "ok"})
+}
+
+func (s *Server) handleMetrics(w http.ResponseWriter, r *http.Request) {
+	counts := s.getCounts(r.Context())
+	w.Header().Set("Content-Type", "text/plain; version=0.0.4; charset=utf-8")
+	fmt.Fprintf(w, "# HELP water_sources_http_requests_total Total HTTP requests served.\n")
+	fmt.Fprintf(w, "# TYPE water_sources_http_requests_total counter\n")
+	fmt.Fprintf(w, "water_sources_http_requests_total %d\n", s.httpRequests.Load())
+	fmt.Fprintf(w, "# HELP water_sources_lookups_total Total address/system water lookups served.\n")
+	fmt.Fprintf(w, "# TYPE water_sources_lookups_total counter\n")
+	fmt.Fprintf(w, "water_sources_lookups_total %d\n", s.lookupQueries.Load())
+	fmt.Fprintf(w, "# HELP water_sources_systems_stored Number of public water systems stored in Postgres.\n")
+	fmt.Fprintf(w, "# TYPE water_sources_systems_stored gauge\n")
+	fmt.Fprintf(w, "water_sources_systems_stored %d\n", counts.WaterSystems)
+	fmt.Fprintf(w, "# HELP water_sources_boundaries_stored Number of SWRCB SABL polygons stored in PostGIS.\n")
+	fmt.Fprintf(w, "# TYPE water_sources_boundaries_stored gauge\n")
+	fmt.Fprintf(w, "water_sources_boundaries_stored %d\n", counts.ServiceBoundaries)
+	fmt.Fprintf(w, "# HELP water_sources_facilities_stored Number of SDWIS facilities stored in Postgres.\n")
+	fmt.Fprintf(w, "# TYPE water_sources_facilities_stored gauge\n")
+	fmt.Fprintf(w, "water_sources_facilities_stored %d\n", counts.Facilities)
+}
+
+func (s *Server) getCounts(ctx context.Context) StatusCounts {
+	var c StatusCounts
+	_ = s.pool.QueryRow(ctx, `SELECT COUNT(*) FROM water_systems`).Scan(&c.WaterSystems)
+	_ = s.pool.QueryRow(ctx, `SELECT COUNT(*) FROM service_boundaries`).Scan(&c.ServiceBoundaries)
+	_ = s.pool.QueryRow(ctx, `SELECT COUNT(*) FROM facilities`).Scan(&c.Facilities)
+	_ = s.pool.QueryRow(ctx, `SELECT COUNT(*) FROM treatments`).Scan(&c.Treatments)
+	_ = s.pool.QueryRow(ctx, `SELECT COUNT(*) FROM wholesale_links`).Scan(&c.WholesaleLinks)
+	_ = s.pool.QueryRow(ctx, `SELECT COUNT(*) FROM aqueducts`).Scan(&c.Aqueducts)
+	_ = s.pool.QueryRow(ctx, `SELECT COUNT(*) FROM water_features`).Scan(&c.WaterFeatures)
+	return c
+}
+
+func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	running, stage := s.ingestor.State()
+	counts := s.getCounts(ctx)
+
+	var lastRun *IngestRunSummary
+	var run IngestRunSummary
+	var startedAt time.Time
+	var finishedAt *time.Time
+	err := s.pool.QueryRow(ctx, `
+		SELECT id, started_at, finished_at, status, counties,
+			systems_count, boundaries_count, facilities_count, aqueducts_count, error_text
+		FROM ingest_runs
+		ORDER BY id DESC
+		LIMIT 1
+	`).Scan(&run.ID, &startedAt, &finishedAt, &run.Status, &run.Counties,
+		&run.SystemsCount, &run.BoundariesCount, &run.FacilitiesCount, &run.AqueductsCount, &run.ErrorText)
+	if err == nil {
+		run.StartedAt = startedAt.UTC().Format(time.RFC3339)
+		if finishedAt != nil {
+			f := finishedAt.UTC().Format(time.RFC3339)
+			run.FinishedAt = &f
+		}
+		lastRun = &run
+	} else if err != pgx.ErrNoRows {
+		log.Printf("[api/status] query ingest_runs: %v", err)
+	}
+
+	writeJSON(w, http.StatusOK, StatusResponse{
+		OK:            true,
+		IngestRunning: running,
+		IngestStage:   stage,
+		Counts:        counts,
+		LastIngestRun: lastRun,
+	})
+}
+
+func (s *Server) handleOverview(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	resp := OverviewResponse{
+		Aqueducts:         emptyFeatureCollection(),
+		WaterFeatures:     emptyFeatureCollection(),
+		ServiceBoundaries: emptyFeatureCollection(),
+		Stats:             s.getCounts(ctx),
+	}
+
+	aRows, err := s.pool.Query(ctx, `
+		SELECT slug, name, operator, system_pwsids, length_miles,
+			source_name, destination_name, color, description, data_source,
+			ST_AsGeoJSON(geom, 5)
+		FROM aqueducts
+		ORDER BY length_miles DESC
+	`)
+	if err == nil {
+		for aRows.Next() {
+			var slug, name, op, src, dst, color, desc, dataSrc, gj string
+			var pwsids []string
+			var lengthMi float64
+			if aRows.Scan(&slug, &name, &op, &pwsids, &lengthMi, &src, &dst, &color, &desc, &dataSrc, &gj) == nil {
+				resp.Aqueducts.Features = append(resp.Aqueducts.Features, GeoJSONFeature{
+					Type:     "Feature",
+					ID:       "aqueduct-" + slug,
+					Geometry: json.RawMessage(gj),
+					Properties: map[string]any{
+						"slug":            slug,
+						"kind":            "aqueduct",
+						"name":            name,
+						"operator":        op,
+						"systemPwsids":    pwsids,
+						"lengthMiles":     lengthMi,
+						"sourceName":      src,
+						"destinationName": dst,
+						"color":           color,
+						"description":     desc,
+						"dataSource":      dataSrc,
+						"matched":         true,
+					},
+				})
+			}
+		}
+		aRows.Close()
+	}
+
+	fRows, err := s.pool.Query(ctx, `
+		SELECT slug, name, feature_type, system_pwsids, county, watershed,
+			capacity_af, capacity_mgd, elevation_ft, lat, lon, description, source_url,
+			ST_AsGeoJSON(geom, 5)
+		FROM water_features
+		ORDER BY feature_type, name
+	`)
+	if err == nil {
+		for fRows.Next() {
+			var slug, name, ftype, county, watershed, desc, srcURL, gj string
+			var pwsids []string
+			var capAF, capMGD, elevFt, lat, lon float64
+			if fRows.Scan(&slug, &name, &ftype, &pwsids, &county, &watershed, &capAF, &capMGD, &elevFt, &lat, &lon, &desc, &srcURL, &gj) == nil {
+				resp.WaterFeatures.Features = append(resp.WaterFeatures.Features, GeoJSONFeature{
+					Type:     "Feature",
+					ID:       "feature-" + slug,
+					Geometry: json.RawMessage(gj),
+					Properties: map[string]any{
+						"slug":         slug,
+						"kind":         "water_feature",
+						"name":         name,
+						"featureType":  ftype,
+						"systemPwsids": pwsids,
+						"county":       county,
+						"watershed":    watershed,
+						"capacityAf":   capAF,
+						"capacityMgd":  capMGD,
+						"elevationFt":  elevFt,
+						"lat":          lat,
+						"lon":          lon,
+						"description":  desc,
+						"sourceUrl":    srcURL,
+					},
+				})
+			}
+		}
+		fRows.Close()
+	}
+
+	// Include simplified service boundaries for major Bay Area systems (population >= 3000) for clickable overview!
+	bRows, err := s.pool.Query(ctx, `
+		SELECT sb.pwsid, sb.water_system_name, sb.county, COALESCE(ws.population, 0),
+			ST_AsGeoJSON(ST_SimplifyPreserveTopology(sb.geom, 0.001), 4)
+		FROM service_boundaries sb
+		JOIN water_systems ws ON ws.pwsid = sb.pwsid
+		WHERE LOWER(sb.boundary_type) = 'water service area'
+		  AND (ws.population >= 3000 OR sb.pwsid = 'CA3810700')
+		ORDER BY ws.population DESC
+		LIMIT 80
+	`)
+	if err == nil {
+		for bRows.Next() {
+			var pwsid, name, county, gj string
+			var pop int
+			if bRows.Scan(&pwsid, &name, &county, &pop, &gj) == nil {
+				resp.ServiceBoundaries.Features = append(resp.ServiceBoundaries.Features, GeoJSONFeature{
+					Type:     "Feature",
+					ID:       "overview-boundary-" + pwsid,
+					Geometry: json.RawMessage(gj),
+					Properties: map[string]any{
+						"pwsid":      pwsid,
+						"name":       name,
+						"county":     county,
+						"population": pop,
+					},
+				})
+			}
+		}
+		bRows.Close()
+	}
+
+	writeJSON(w, http.StatusOK, resp)
+}
+
+func (s *Server) handleLookup(w http.ResponseWriter, r *http.Request) {
+	s.lookupQueries.Add(1)
+	ctx := r.Context()
+
+	address := strings.TrimSpace(r.URL.Query().Get("address"))
+	latStr := strings.TrimSpace(r.URL.Query().Get("lat"))
+	lonStr := strings.TrimSpace(r.URL.Query().Get("lon"))
+	pwsid := strings.TrimSpace(r.URL.Query().Get("pwsid"))
+
+	if pwsid != "" {
+		resp, err := s.lookupByPWSID(ctx, pwsid)
+		if err != nil {
+			writeError(w, http.StatusNotFound, err.Error())
+			return
+		}
+		writeJSON(w, http.StatusOK, resp)
+		return
+	}
+
+	var q QueryLocation
+	if latStr != "" && lonStr != "" {
+		lat, err1 := strconv.ParseFloat(latStr, 64)
+		lon, err2 := strconv.ParseFloat(lonStr, 64)
+		if err1 != nil || err2 != nil {
+			writeError(w, http.StatusBadRequest, "invalid lat/lon coordinates")
+			return
+		}
+		label := address
+		if label == "" {
+			label = fmt.Sprintf("%.5f, %.5f", lat, lon)
+		}
+		q = QueryLocation{
+			Input:          label,
+			MatchedAddress: label,
+			Lat:            lat,
+			Lon:            lon,
+			Geocoder:       "Map Pin",
+		}
+	} else if address != "" {
+		res, err := s.geocoder.Geocode(ctx, address)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		q = QueryLocation{
+			Input:          res.Input,
+			MatchedAddress: res.MatchedAddress,
+			Lat:            res.Lat,
+			Lon:            res.Lon,
+			Geocoder:       res.Source,
+		}
+	} else {
+		writeError(w, http.StatusBadRequest, "provide ?address=..., ?lat=...&lon=..., or ?pwsid=...")
+		return
+	}
+
+	resp, err := s.lookupByPoint(ctx, q)
+	if err != nil {
+		writeError(w, http.StatusNotFound, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, resp)
+}
+
+func (s *Server) handleSystem(w http.ResponseWriter, r *http.Request) {
+	s.lookupQueries.Add(1)
+	pwsid := r.PathValue("pwsid")
+	resp, err := s.lookupByPWSID(r.Context(), pwsid)
+	if err != nil {
+		writeError(w, http.StatusNotFound, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, resp)
+}
+
+func (s *Server) handleSuggest(w http.ResponseWriter, r *http.Request) {
+	q := strings.TrimSpace(r.URL.Query().Get("q"))
+	if len(q) < 3 {
+		writeJSON(w, http.StatusOK, map[string]any{"suggestions": []any{}, "systems": []any{}})
+		return
+	}
+	ctx := r.Context()
+
+	// Fast local water system search
+	type sysMatch struct {
+		PWSID  string `json:"pwsid"`
+		Name   string `json:"name"`
+		County string `json:"county"`
+	}
+	sysMatches := []sysMatch{}
+	rows, err := s.pool.Query(ctx, `
+		SELECT pwsid, name, county
+		FROM water_systems
+		WHERE UPPER(name) LIKE '%' || UPPER($1) || '%'
+		   OR UPPER(pwsid) LIKE '%' || UPPER($1) || '%'
+		ORDER BY population DESC
+		LIMIT 5
+	`, q)
+	if err == nil {
+		for rows.Next() {
+			var sm sysMatch
+			if rows.Scan(&sm.PWSID, &sm.Name, &sm.County) == nil {
+				sysMatches = append(sysMatches, sm)
+			}
+		}
+		rows.Close()
+	}
+
+	// Address suggestions from Nominatim
+	suggestions, _ := s.geocoder.Suggest(ctx, q)
+	if suggestions == nil {
+		suggestions = []geocode.Suggestion{}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"suggestions": suggestions,
+		"systems":     sysMatches,
+	})
+}
+
+func (s *Server) handleTriggerIngest(w http.ResponseWriter, r *http.Request) {
+	running, stage := s.ingestor.State()
+	if running {
+		writeJSON(w, http.StatusConflict, map[string]any{
+			"status": "already_running",
+			"stage":  stage,
+		})
+		return
+	}
+	counties := s.ingestCounties
+	if raw := strings.TrimSpace(r.URL.Query().Get("counties")); raw != "" {
+		counties = ingest.ParseCounties(raw)
+	}
+	go func() {
+		if err := s.ingestor.Run(context.Background(), ingest.Options{Counties: counties}); err != nil {
+			log.Printf("[api/ingest] background ingest failed: %v", err)
+		}
+	}()
+	writeJSON(w, http.StatusAccepted, map[string]any{
+		"status":   "started",
+		"counties": counties,
+	})
+}
+
+func (s *Server) handleSPA(w http.ResponseWriter, r *http.Request) {
+	if strings.HasPrefix(r.URL.Path, "/api/") {
+		writeError(w, http.StatusNotFound, "unknown API route")
+		return
+	}
+	if s.staticDir == "" {
+		writeError(w, http.StatusNotFound, "static frontend not configured")
+		return
+	}
+
+	clean := filepath.Clean(strings.TrimPrefix(r.URL.Path, "/"))
+	if clean == "." {
+		clean = "index.html"
+	}
+	fullPath := filepath.Join(s.staticDir, clean)
+	if st, err := os.Stat(fullPath); err == nil && !st.IsDir() {
+		http.ServeFile(w, r, fullPath)
+		return
+	}
+	indexPath := filepath.Join(s.staticDir, "index.html")
+	if _, err := os.Stat(indexPath); err != nil {
+		writeError(w, http.StatusNotFound, "index.html not found")
+		return
+	}
+	http.ServeFile(w, r, indexPath)
+}

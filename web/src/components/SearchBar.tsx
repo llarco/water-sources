@@ -1,0 +1,204 @@
+import React, { useEffect, useRef, useState } from "react";
+import { Building2, Loader2, MapPin, Search, X } from "lucide-react";
+import { fetchSuggestions } from "../api/water";
+import type { SuggestResponse } from "../types/water";
+
+interface SearchBarProps {
+  value: string;
+  loading: boolean;
+  onChange: (v: string) => void;
+  onSearchAddress: (address: string) => void;
+  onSelectCoords: (lat: number, lon: number, label: string) => void;
+  onSelectPWSID: (pwsid: string) => void;
+}
+
+const PRESETS = [
+  {
+    label: "Presidio SF",
+    address: "1235 Ramsel Ct, San Francisco, CA 94129",
+  },
+  {
+    label: "SF City Hall",
+    address: "1 Dr Carlton B Goodlett Pl, San Francisco, CA 94102",
+  },
+  {
+    label: "Oakland (EBMUD)",
+    address: "1 Frank H Ogawa Plaza, Oakland, CA 94612",
+  },
+  {
+    label: "San Jose",
+    address: "200 E Santa Clara St, San Jose, CA 95113",
+  },
+  {
+    label: "Mill Valley",
+    address: "26 Corte Madera Ave, Mill Valley, CA 94941",
+  },
+  {
+    label: "Concord",
+    address: "1950 Parkside Dr, Concord, CA 94519",
+  },
+];
+
+export const SearchBar: React.FC<SearchBarProps> = ({
+  value,
+  loading,
+  onChange,
+  onSearchAddress,
+  onSelectCoords,
+  onSelectPWSID,
+}) => {
+  const [suggest, setSuggest] = useState<SuggestResponse | null>(null);
+  const [open, setOpen] = useState(false);
+  const timerRef = useRef<number | null>(null);
+  const wrapRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const onDocClick = (e: MouseEvent) => {
+      if (wrapRef.current && !wrapRef.current.contains(e.target as Node)) {
+        setOpen(false);
+      }
+    };
+    document.addEventListener("mousedown", onDocClick);
+    return () => document.removeEventListener("mousedown", onDocClick);
+  }, []);
+
+  const handleInputChange = (next: string) => {
+    onChange(next);
+    if (timerRef.current) window.clearTimeout(timerRef.current);
+    if (next.trim().length < 3) {
+      setSuggest(null);
+      setOpen(false);
+      return;
+    }
+    timerRef.current = window.setTimeout(async () => {
+      try {
+        const res = await fetchSuggestions(next.trim());
+        setSuggest(res);
+        setOpen(res.suggestions.length > 0 || res.systems.length > 0);
+      } catch {
+        setSuggest(null);
+      }
+    }, 320);
+  };
+
+  const handleSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!value.trim()) return;
+    setOpen(false);
+    onSearchAddress(value.trim());
+  };
+
+  return (
+    <div ref={wrapRef} className="space-y-2.5">
+      <form onSubmit={handleSubmit} className="relative">
+        <div className="relative flex items-center">
+          <Search className="pointer-events-none absolute left-3.5 h-4 w-4 text-slate-400" />
+          <input
+            type="text"
+            value={value}
+            onChange={(e) => handleInputChange(e.target.value)}
+            onFocus={() => {
+              if (suggest && (suggest.suggestions.length > 0 || suggest.systems.length > 0)) {
+                setOpen(true);
+              }
+            }}
+            placeholder="Enter a Bay Area address or water system..."
+            className="w-full rounded-xl border border-slate-700/80 bg-slate-900/90 py-2.5 pl-10 pr-20 text-sm text-slate-100 placeholder-slate-400 shadow-inner outline-none transition focus:border-sky-400/80 focus:ring-2 focus:ring-sky-500/20"
+          />
+          {value && !loading && (
+            <button
+              type="button"
+              onClick={() => {
+                onChange("");
+                setSuggest(null);
+                setOpen(false);
+              }}
+              aria-label="Clear search"
+              className="absolute right-14 rounded-md p-1 text-slate-400 hover:bg-slate-800 hover:text-slate-200"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          )}
+          <button
+            type="submit"
+            disabled={loading || !value.trim()}
+            className="absolute right-1.5 inline-flex items-center gap-1 rounded-lg bg-sky-500 px-3 py-1.5 text-xs font-semibold text-slate-950 transition hover:bg-sky-400 disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            {loading ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : "Trace"}
+          </button>
+        </div>
+
+        {open && suggest && (suggest.systems.length > 0 || suggest.suggestions.length > 0) && (
+          <div className="absolute left-0 right-0 top-full z-50 mt-1.5 overflow-hidden rounded-xl border border-slate-700/80 bg-slate-900/95 shadow-2xl backdrop-blur-xl">
+            {suggest.systems.length > 0 && (
+              <div className="border-b border-slate-800 p-1.5">
+                <div className="px-2 py-1 text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+                  Water Systems (SWRCB)
+                </div>
+                {suggest.systems.map((sys) => (
+                  <button
+                    key={sys.pwsid}
+                    type="button"
+                    onClick={() => {
+                      setOpen(false);
+                      onChange(sys.name);
+                      onSelectPWSID(sys.pwsid);
+                    }}
+                    className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-xs text-slate-200 hover:bg-slate-800"
+                  >
+                    <Building2 className="h-3.5 w-3.5 shrink-0 text-sky-400" />
+                    <span className="truncate font-medium">{sys.name}</span>
+                    <span className="ml-auto shrink-0 font-mono text-[10px] text-slate-400">
+                      {sys.pwsid}
+                    </span>
+                  </button>
+                ))}
+              </div>
+            )}
+            {suggest.suggestions.length > 0 && (
+              <div className="p-1.5">
+                <div className="px-2 py-1 text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+                  Addresses
+                </div>
+                {suggest.suggestions.map((s, idx) => (
+                  <button
+                    key={idx}
+                    type="button"
+                    onClick={() => {
+                      setOpen(false);
+                      onChange(s.label);
+                      onSelectCoords(s.lat, s.lon, s.label);
+                    }}
+                    className="flex w-full items-start gap-2 rounded-lg px-2 py-1.5 text-left text-xs text-slate-200 hover:bg-slate-800"
+                  >
+                    <MapPin className="mt-0.5 h-3.5 w-3.5 shrink-0 text-rose-400" />
+                    <span className="line-clamp-2">{s.label}</span>
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+      </form>
+
+      <div className="flex flex-wrap items-center gap-1.5">
+        <span className="text-[11px] font-medium text-slate-400">Try:</span>
+        {PRESETS.map((p) => (
+          <button
+            key={p.label}
+            type="button"
+            disabled={loading}
+            onClick={() => {
+              onChange(p.address);
+              setOpen(false);
+              onSearchAddress(p.address);
+            }}
+            className="rounded-full border border-slate-700/70 bg-slate-800/70 px-2.5 py-0.5 text-[11px] font-medium text-slate-300 transition hover:border-sky-400/60 hover:bg-sky-500/15 hover:text-sky-200 disabled:opacity-50"
+          >
+            {p.label}
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+};

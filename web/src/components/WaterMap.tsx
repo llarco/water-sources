@@ -1,0 +1,650 @@
+import React, { useEffect, useRef } from "react";
+import maplibregl, { type StyleSpecification } from "maplibre-gl";
+import type {
+  BasemapId,
+  GeoJSONCollection,
+  LayerVisibility,
+  LookupResponse,
+  OverviewResponse,
+  SelectedMapItem,
+} from "../types/water";
+
+interface WaterMapProps {
+  basemap: BasemapId;
+  layers: LayerVisibility;
+  overview: OverviewResponse | null;
+  lookup: LookupResponse | null;
+  selectedItem: SelectedMapItem | null;
+  flyToTarget: { lat: number; lon: number; zoom?: number; seq: number } | null;
+  fitBoundsSeq: number;
+  onSelectItem: (item: SelectedMapItem | null) => void;
+  onMapClickLookup: (lat: number, lon: number) => void;
+  onSelectPWSID: (pwsid: string) => void;
+}
+
+const EMPTY_FC: GeoJSONCollection = { type: "FeatureCollection", features: [] };
+
+function buildBasemapStyle(basemap: BasemapId): StyleSpecification {
+  const sources: Record<string, { type: "raster"; tiles: string[]; tileSize: number; attribution: string }> = {
+    dark: {
+      type: "raster",
+      tiles: [
+        "https://a.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}@2x.png",
+        "https://b.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}@2x.png",
+        "https://c.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}@2x.png",
+      ],
+      tileSize: 256,
+      attribution: "&copy; OpenStreetMap &copy; CARTO",
+    },
+    terrain: {
+      type: "raster",
+      tiles: [
+        "https://server.arcgisonline.com/ArcGIS/rest/services/World_Topo_Map/MapServer/tile/{z}/{y}/{x}",
+      ],
+      tileSize: 256,
+      attribution: "Tiles &copy; Esri &mdash; USGS, NOAA",
+    },
+    satellite: {
+      type: "raster",
+      tiles: [
+        "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}",
+      ],
+      tileSize: 256,
+      attribution: "Imagery &copy; Esri, Maxar, Earthstar Geographics",
+    },
+  };
+
+  return {
+    version: 8,
+    sources: {
+      basemap: sources[basemap],
+    },
+    layers: [
+      {
+        id: "basemap-layer",
+        type: "raster",
+        source: "basemap",
+        minzoom: 0,
+        maxzoom: 19,
+      },
+    ],
+  };
+}
+
+function parseArrayProp(raw: unknown): string[] {
+  if (Array.isArray(raw)) return raw.map(String);
+  if (typeof raw === "string" && raw.startsWith("[")) {
+    try {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) return parsed.map(String);
+    } catch {
+      return [];
+    }
+  }
+  return [];
+}
+
+function featureTypeColor(ftype: string): string {
+  switch (ftype) {
+    case "reservoir":
+      return "#38bdf8"; // sky-400
+    case "creek":
+    case "river":
+    case "intake":
+      return "#10b981"; // emerald-500
+    case "treatment_plant":
+      return "#f59e0b"; // amber-500
+    case "disinfection":
+      return "#a855f7"; // purple-500
+    case "intertie":
+      return "#22d3ee"; // cyan-400
+    case "groundwater_basin":
+      return "#14b8a6"; // teal-500
+    default:
+      return "#94a3b8";
+  }
+}
+
+function filterFeaturesByVisibility(
+  fc: GeoJSONCollection,
+  layers: LayerVisibility,
+): GeoJSONCollection {
+  return {
+    type: "FeatureCollection",
+    features: fc.features.filter((f) => {
+      const ft = String(f.properties?.featureType ?? "");
+      if (ft === "reservoir") return layers.reservoirs;
+      if (ft === "treatment_plant" || ft === "disinfection") return layers.treatmentPlants;
+      if (ft === "creek" || ft === "river" || ft === "intake") return layers.intakesAndCreeks;
+      if (ft === "intertie" || ft === "groundwater_basin") return layers.intertiesAndGroundwater;
+      return true;
+    }),
+  };
+}
+
+export const WaterMap: React.FC<WaterMapProps> = ({
+  basemap,
+  layers,
+  overview,
+  lookup,
+  selectedItem,
+  flyToTarget,
+  fitBoundsSeq,
+  onSelectItem,
+  onMapClickLookup,
+  onSelectPWSID,
+}) => {
+  const containerRef = useRef<HTMLDivElement>(null);
+  const mapRef = useRef<maplibregl.Map | null>(null);
+  const addressMarkerRef = useRef<maplibregl.Marker | null>(null);
+  const animFrameRef = useRef<number | null>(null);
+  const styleLoadedRef = useRef(false);
+
+  const callbacksRef = useRef({ onSelectItem, onMapClickLookup, onSelectPWSID });
+  callbacksRef.current = { onSelectItem, onMapClickLookup, onSelectPWSID };
+
+  const dataRef = useRef({ overview, lookup, layers, selectedItem });
+  dataRef.current = { overview, lookup, layers, selectedItem };
+
+  const syncDataToMap = () => {
+    const map = mapRef.current;
+    if (!map || !styleLoadedRef.current) return;
+
+    const { overview: ov, lookup: lk, layers: vis } = dataRef.current;
+
+    const boundariesFC = vis.serviceBoundaries
+      ? (lk ? lk.mapLayers.serviceBoundaries : ov?.serviceBoundaries ?? EMPTY_FC)
+      : EMPTY_FC;
+
+    const aqueductsFC = vis.aqueducts
+      ? (lk ? lk.mapLayers.aqueducts : ov?.aqueducts ?? EMPTY_FC)
+      : EMPTY_FC;
+
+    const bgCanalsFC =
+      vis.backgroundCanals && lk ? lk.mapLayers.backgroundCanals : EMPTY_FC;
+
+    const rawFeatures = lk
+      ? lk.mapLayers.waterFeatures
+      : ov?.waterFeatures ?? EMPTY_FC;
+    const featuresFC = filterFeaturesByVisibility(rawFeatures, vis);
+
+    const setSrc = (id: string, fc: GeoJSONCollection) => {
+      const src = map.getSource(id) as maplibregl.GeoJSONSource | undefined;
+      if (src) src.setData(fc as unknown as GeoJSON.GeoJSON);
+    };
+
+    setSrc("service-boundaries", boundariesFC);
+    setSrc("background-canals", bgCanalsFC);
+    setSrc("aqueducts", aqueductsFC);
+    setSrc("water-features", featuresFC);
+
+    // Address pin marker
+    if (addressMarkerRef.current) {
+      addressMarkerRef.current.remove();
+      addressMarkerRef.current = null;
+    }
+    if (lk && lk.query.lat && lk.query.lon) {
+      const el = document.createElement("div");
+      el.className = "relative flex items-center justify-center";
+      el.innerHTML = `
+        <span class="address-pulse-ring absolute h-8 w-8 rounded-full bg-rose-500/60"></span>
+        <span class="relative flex h-4 w-4 items-center justify-center rounded-full border-2 border-white bg-rose-500 shadow-lg"></span>
+      `;
+      addressMarkerRef.current = new maplibregl.Marker({ element: el })
+        .setLngLat([lk.query.lon, lk.query.lat])
+        .setPopup(
+          new maplibregl.Popup({ offset: 14, closeButton: false }).setHTML(
+            `<div class="text-xs font-semibold text-white">${lk.query.matchedAddress}</div>
+             <div class="mt-0.5 text-[10px] text-slate-400">${lk.query.geocoder}</div>`,
+          ),
+        )
+        .addTo(map);
+    }
+  };
+
+  const installVectorLayers = (map: maplibregl.Map) => {
+    // 1. Service Area Boundaries
+    map.addSource("service-boundaries", { type: "geojson", data: EMPTY_FC as unknown as GeoJSON.GeoJSON });
+    map.addLayer({
+      id: "service-boundaries-fill",
+      type: "fill",
+      source: "service-boundaries",
+      paint: {
+        "fill-color": [
+          "case",
+          ["==", ["get", "role"], "retailer"],
+          "#10b981",
+          ["==", ["get", "role"], "wholesaler"],
+          "#38bdf8",
+          "#38bdf8",
+        ],
+        "fill-opacity": [
+          "case",
+          ["==", ["get", "role"], "retailer"],
+          0.22,
+          ["==", ["get", "role"], "wholesaler"],
+          0.07,
+          0.09,
+        ],
+      },
+    });
+    map.addLayer({
+      id: "service-boundaries-line",
+      type: "line",
+      source: "service-boundaries",
+      paint: {
+        "line-color": [
+          "case",
+          ["==", ["get", "role"], "retailer"],
+          "#34d399",
+          "#38bdf8",
+        ],
+        "line-width": [
+          "case",
+          ["==", ["get", "role"], "retailer"],
+          2.5,
+          1.1,
+        ],
+        "line-opacity": [
+          "case",
+          ["==", ["get", "role"], "retailer"],
+          0.95,
+          0.45,
+        ],
+      },
+    });
+
+    // 2. Background Regional Aqueducts (dimmed context when viewing a specific address)
+    map.addSource("background-canals", { type: "geojson", data: EMPTY_FC as unknown as GeoJSON.GeoJSON });
+    map.addLayer({
+      id: "background-canals-line",
+      type: "line",
+      source: "background-canals",
+      paint: {
+        "line-color": "#64748b",
+        "line-width": 1.6,
+        "line-opacity": 0.35,
+        "line-dasharray": [4, 4],
+      },
+    });
+
+    // 3. Active Aqueducts & Conveyance Pipelines (glow + core + animated flow dashes)
+    map.addSource("aqueducts", { type: "geojson", data: EMPTY_FC as unknown as GeoJSON.GeoJSON });
+    map.addLayer({
+      id: "aqueducts-glow",
+      type: "line",
+      source: "aqueducts",
+      layout: { "line-cap": "round", "line-join": "round" },
+      paint: {
+        "line-color": ["coalesce", ["get", "color"], "#38bdf8"],
+        "line-width": 10,
+        "line-blur": 6,
+        "line-opacity": 0.38,
+      },
+    });
+    map.addLayer({
+      id: "aqueducts-core",
+      type: "line",
+      source: "aqueducts",
+      layout: { "line-cap": "round", "line-join": "round" },
+      paint: {
+        "line-color": ["coalesce", ["get", "color"], "#38bdf8"],
+        "line-width": 3.5,
+        "line-opacity": 0.92,
+      },
+    });
+    map.addLayer({
+      id: "aqueducts-flow",
+      type: "line",
+      source: "aqueducts",
+      layout: { "line-cap": "round", "line-join": "round" },
+      paint: {
+        "line-color": "#ffffff",
+        "line-width": 2,
+        "line-opacity": 0.72,
+        "line-dasharray": [0, 4, 3],
+      },
+    });
+
+    // 4. Water Features (Reservoirs, Creeks, Intakes, Treatment Plants, Disinfection, Interties)
+    map.addSource("water-features", { type: "geojson", data: EMPTY_FC as unknown as GeoJSON.GeoJSON });
+    map.addLayer({
+      id: "water-features-halo",
+      type: "circle",
+      source: "water-features",
+      paint: {
+        "circle-radius": [
+          "match",
+          ["get", "featureType"],
+          "reservoir",
+          13,
+          "treatment_plant",
+          12,
+          "disinfection",
+          12,
+          10,
+        ],
+        "circle-color": [
+          "match",
+          ["get", "featureType"],
+          "reservoir",
+          "#38bdf8",
+          "creek",
+          "#10b981",
+          "river",
+          "#10b981",
+          "intake",
+          "#10b981",
+          "treatment_plant",
+          "#f59e0b",
+          "disinfection",
+          "#a855f7",
+          "intertie",
+          "#22d3ee",
+          "groundwater_basin",
+          "#14b8a6",
+          "#94a3b8",
+        ],
+        "circle-opacity": 0.24,
+      },
+    });
+    map.addLayer({
+      id: "water-features-dot",
+      type: "circle",
+      source: "water-features",
+      paint: {
+        "circle-radius": [
+          "match",
+          ["get", "featureType"],
+          "reservoir",
+          7.5,
+          "treatment_plant",
+          7,
+          "disinfection",
+          7,
+          6,
+        ],
+        "circle-color": [
+          "match",
+          ["get", "featureType"],
+          "reservoir",
+          "#38bdf8",
+          "creek",
+          "#10b981",
+          "river",
+          "#10b981",
+          "intake",
+          "#10b981",
+          "treatment_plant",
+          "#f59e0b",
+          "disinfection",
+          "#a855f7",
+          "intertie",
+          "#22d3ee",
+          "groundwater_basin",
+          "#14b8a6",
+          "#94a3b8",
+        ],
+        "circle-stroke-color": "#090d16",
+        "circle-stroke-width": 2,
+      },
+    });
+    map.addLayer({
+      id: "water-features-label",
+      type: "symbol",
+      source: "water-features",
+      layout: {
+        "text-field": ["get", "name"],
+        "text-font": ["Open Sans Semibold", "Arial Unicode MS Bold"],
+        "text-size": 11,
+        "text-offset": [0, 1.35],
+        "text-anchor": "top",
+        "text-max-width": 14,
+        "text-allow-overlap": false,
+      },
+      paint: {
+        "text-color": "#f8fafc",
+        "text-halo-color": "rgba(9, 13, 22, 0.92)",
+        "text-halo-width": 1.6,
+      },
+    });
+
+    // Hover popup for markers & aqueducts
+    const hoverPopup = new maplibregl.Popup({
+      closeButton: false,
+      closeOnClick: false,
+      offset: 12,
+    });
+
+    map.on("mouseenter", "water-features-dot", (e) => {
+      map.getCanvas().style.cursor = "pointer";
+      const feat = e.features?.[0];
+      if (!feat) return;
+      const p = feat.properties ?? {};
+      const coords = (feat.geometry as GeoJSON.Point).coordinates as [number, number];
+      const ftype = String(p.featureType ?? "").replace(/_/g, " ");
+      const color = featureTypeColor(String(p.featureType ?? ""));
+      hoverPopup
+        .setLngLat(coords)
+        .setHTML(
+          `<div class="flex items-center gap-1.5">
+             <span style="background:${color}" class="inline-block h-2 w-2 rounded-full"></span>
+             <span class="text-[10px] font-semibold uppercase tracking-wider text-slate-300">${ftype}</span>
+           </div>
+           <div class="mt-0.5 text-xs font-semibold text-white">${p.name ?? ""}</div>
+           ${p.watershed ? `<div class="text-[10px] text-slate-400">${p.watershed}</div>` : ""}`,
+        )
+        .addTo(map);
+    });
+    map.on("mouseleave", "water-features-dot", () => {
+      map.getCanvas().style.cursor = "";
+      hoverPopup.remove();
+    });
+
+    map.on("mouseenter", "aqueducts-core", (e) => {
+      map.getCanvas().style.cursor = "pointer";
+      const feat = e.features?.[0];
+      if (!feat) return;
+      const p = feat.properties ?? {};
+      hoverPopup
+        .setLngLat(e.lngLat)
+        .setHTML(
+          `<div class="text-[10px] font-semibold uppercase tracking-wider text-sky-400">Aqueduct / Conveyance</div>
+           <div class="mt-0.5 text-xs font-semibold text-white">${p.name ?? ""}</div>
+           <div class="text-[10px] text-slate-400">${p.operator ?? ""} ${p.lengthMiles ? `· ${p.lengthMiles} mi` : ""}</div>`,
+        )
+        .addTo(map);
+    });
+    map.on("mouseleave", "aqueducts-core", () => {
+      map.getCanvas().style.cursor = "";
+      hoverPopup.remove();
+    });
+
+    // Click handlers (priority: water-feature -> aqueduct -> boundary/point lookup)
+    map.on("click", (e) => {
+      const pointFeatures = map.queryRenderedFeatures(e.point, {
+        layers: ["water-features-dot", "water-features-halo"],
+      });
+      if (pointFeatures.length > 0) {
+        const p = pointFeatures[0].properties ?? {};
+        callbacksRef.current.onSelectItem({
+          kind: "water_feature",
+          slug: String(p.slug ?? ""),
+          name: String(p.name ?? ""),
+          featureType: String(p.featureType ?? ""),
+          county: String(p.county ?? ""),
+          watershed: String(p.watershed ?? ""),
+          capacityAf: Number(p.capacityAf ?? 0),
+          capacityMgd: Number(p.capacityMgd ?? 0),
+          elevationFt: Number(p.elevationFt ?? 0),
+          lat: Number(p.lat ?? 0),
+          lon: Number(p.lon ?? 0),
+          description: String(p.description ?? ""),
+          sourceUrl: String(p.sourceUrl ?? ""),
+          sdwisFacilities: parseArrayProp(p.sdwisFacilities),
+          treatments: parseArrayProp(p.treatments),
+          systemPwsids: parseArrayProp(p.systemPwsids),
+        });
+        return;
+      }
+
+      const aqFeatures = map.queryRenderedFeatures(e.point, {
+        layers: ["aqueducts-core", "aqueducts-glow"],
+      });
+      if (aqFeatures.length > 0) {
+        const p = aqFeatures[0].properties ?? {};
+        callbacksRef.current.onSelectItem({
+          kind: "aqueduct",
+          slug: String(p.slug ?? ""),
+          name: String(p.name ?? ""),
+          operator: String(p.operator ?? ""),
+          lengthMiles: Number(p.lengthMiles ?? 0),
+          sourceName: String(p.sourceName ?? ""),
+          destinationName: String(p.destinationName ?? ""),
+          description: String(p.description ?? ""),
+          dataSource: String(p.dataSource ?? ""),
+          systemPwsids: parseArrayProp(p.systemPwsids),
+        });
+        return;
+      }
+
+      // Clicking a service area boundary in overview mode looks up that exact point!
+      const bFeatures = map.queryRenderedFeatures(e.point, {
+        layers: ["service-boundaries-fill"],
+      });
+      if (bFeatures.length > 0 && !dataRef.current.lookup) {
+        callbacksRef.current.onMapClickLookup(e.lngLat.lat, e.lngLat.lng);
+        return;
+      }
+
+      // Otherwise clicking anywhere on the map lets you drop a pin & inspect that address's water!
+      callbacksRef.current.onSelectItem(null);
+    });
+
+    // Double-click / context menu (right-click) anywhere looks up water at that coordinate
+    map.on("contextmenu", (e) => {
+      e.preventDefault();
+      callbacksRef.current.onMapClickLookup(e.lngLat.lat, e.lngLat.lng);
+    });
+
+    // Animated water-flow dash along aqueducts
+    const dashArraySequence = [
+      [0, 4, 3],
+      [0.5, 4, 2.5],
+      [1, 4, 2],
+      [1.5, 4, 1.5],
+      [2, 4, 1],
+      [2.5, 4, 0.5],
+      [3, 4, 0],
+      [0, 0.5, 3, 3.5],
+      [0, 1, 3, 3],
+      [0, 1.5, 3, 2.5],
+      [0, 2, 3, 2],
+      [0, 2.5, 3, 1.5],
+      [0, 3, 3, 1],
+      [0, 3.5, 3, 0.5],
+    ];
+    let step = 0;
+    let lastTs = 0;
+    const animate = (ts: number) => {
+      if (ts - lastTs > 85 && map.getLayer("aqueducts-flow")) {
+        lastTs = ts;
+        step = (step + 1) % dashArraySequence.length;
+        try {
+          map.setPaintProperty("aqueducts-flow", "line-dasharray", dashArraySequence[step]);
+        } catch {
+          // style reloading
+        }
+      }
+      animFrameRef.current = requestAnimationFrame(animate);
+    };
+    if (animFrameRef.current) cancelAnimationFrame(animFrameRef.current);
+    animFrameRef.current = requestAnimationFrame(animate);
+  };
+
+  // Initialize MapLibre once
+  useEffect(() => {
+    if (!containerRef.current || mapRef.current) return;
+    const map = new maplibregl.Map({
+      container: containerRef.current,
+      style: buildBasemapStyle(basemap),
+      center: [-121.45, 37.82],
+      zoom: 7.4,
+      minZoom: 5,
+      maxZoom: 17,
+      attributionControl: { compact: true },
+    });
+    map.addControl(new maplibregl.NavigationControl({ showCompass: false }), "bottom-right");
+
+    map.on("style.load", () => {
+      styleLoadedRef.current = true;
+      installVectorLayers(map);
+      syncDataToMap();
+    });
+
+    mapRef.current = map;
+    return () => {
+      if (animFrameRef.current) cancelAnimationFrame(animFrameRef.current);
+      if (addressMarkerRef.current) addressMarkerRef.current.remove();
+      map.remove();
+      mapRef.current = null;
+      styleLoadedRef.current = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Switch basemap cleanly
+  const prevBasemapRef = useRef<BasemapId>(basemap);
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || prevBasemapRef.current === basemap) return;
+    prevBasemapRef.current = basemap;
+    styleLoadedRef.current = false;
+    map.setStyle(buildBasemapStyle(basemap));
+  }, [basemap]);
+
+  // Sync GeoJSON data & visibility whenever overview / lookup / layers change
+  useEffect(() => {
+    syncDataToMap();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [overview, lookup, layers]);
+
+  // Auto fit bounds when a new lookup arrives or fitBounds button is pressed
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !lookup?.bounds) return;
+    const [minLon, minLat, maxLon, maxLat] = lookup.bounds;
+    const isDesktop = window.innerWidth >= 1024;
+    map.fitBounds(
+      [
+        [minLon, minLat],
+        [maxLon, maxLat],
+      ],
+      {
+        padding: {
+          top: 70,
+          bottom: 70,
+          left: isDesktop ? 440 : 40,
+          right: 60,
+        },
+        maxZoom: 12.5,
+        duration: 1100,
+      },
+    );
+  }, [lookup, fitBoundsSeq]);
+
+  // Fly to a specific feature or address when clicked in the sidebar
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !flyToTarget) return;
+    const isDesktop = window.innerWidth >= 1024;
+    map.flyTo({
+      center: [flyToTarget.lon, flyToTarget.lat],
+      zoom: flyToTarget.zoom ?? 12.2,
+      padding: { left: isDesktop ? 400 : 0, top: 40, right: 40, bottom: 40 },
+      duration: 950,
+    });
+  }, [flyToTarget]);
+
+  return <div ref={containerRef} className="h-full w-full" />;
+};

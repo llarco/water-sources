@@ -1,0 +1,24 @@
+load("@rules_go//go:def.bzl", "go_library", "go_test")
+
+go_library(
+    name = "ingest",
+    srcs = [
+        "dww_ear_safer.go",
+        "ingest.go",
+        "sabl.go",
+        "sdwis.go",
+    ],
+    importpath = "github.com/llarco/water-sources/pkg/ingest",
+    visibility = ["//visibility:public"],
+    deps = [
+        "//pkg/catalog",
+        "@com_github_jackc_pgx_v5//:pgx",
+        "@com_github_jackc_pgx_v5//pgxpool",
+    ],
+)
+
+go_test(
+    name = "ingest_test",
+    srcs = ["ingest_test.go"],
+    embed = [":ingest"],
+)

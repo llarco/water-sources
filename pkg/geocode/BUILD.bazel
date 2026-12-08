@@ -1,0 +1,14 @@
+load("@rules_go//go:def.bzl", "go_library", "go_test")
+
+go_library(
+    name = "geocode",
+    srcs = ["geocode.go"],
+    importpath = "github.com/llarco/water-sources/pkg/geocode",
+    visibility = ["//visibility:public"],
+)
+
+go_test(
+    name = "geocode_test",
+    srcs = ["geocode_test.go"],
+    embed = [":geocode"],
+)

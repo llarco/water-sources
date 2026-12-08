@@ -1,0 +1,381 @@
+import React, { useCallback, useEffect, useState } from "react";
+import {
+  AlertCircle,
+  ChevronLeft,
+  ChevronRight,
+  Database,
+  Droplets,
+  Home,
+  Loader2,
+  RefreshCw,
+} from "lucide-react";
+import {
+  fetchOverview,
+  fetchStatus,
+  lookupAddress,
+  lookupCoords,
+  lookupPWSID,
+} from "./api/water";
+import { FeatureDetailCard } from "./components/FeatureDetailCard";
+import { LayerControls } from "./components/LayerControls";
+import { SearchBar } from "./components/SearchBar";
+import { SupplyChainPanel } from "./components/SupplyChainPanel";
+import { WaterMap } from "./components/WaterMap";
+import type {
+  BasemapId,
+  LayerVisibility,
+  LookupResponse,
+  OverviewResponse,
+  SelectedMapItem,
+  StatusResponse,
+} from "./types/water";
+
+export const App: React.FC = () => {
+  const [queryText, setQueryText] = useState("");
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [status, setStatus] = useState<StatusResponse | null>(null);
+  const [overview, setOverview] = useState<OverviewResponse | null>(null);
+  const [lookup, setLookup] = useState<LookupResponse | null>(null);
+  const [selectedItem, setSelectedItem] = useState<SelectedMapItem | null>(null);
+  const [sidebarOpen, setSidebarOpen] = useState(true);
+  const [basemap, setBasemap] = useState<BasemapId>("dark");
+  const [layers, setLayers] = useState<LayerVisibility>({
+    serviceBoundaries: true,
+    aqueducts: true,
+    backgroundCanals: true,
+    reservoirs: true,
+    treatmentPlants: true,
+    intakesAndCreeks: true,
+    intertiesAndGroundwater: true,
+  });
+  const [flyToTarget, setFlyToTarget] = useState<{
+    lat: number;
+    lon: number;
+    zoom?: number;
+    seq: number;
+  } | null>(null);
+  const [fitBoundsSeq, setFitBoundsSeq] = useState(0);
+
+  const loadInitialData = useCallback(async () => {
+    try {
+      const [st, ov] = await Promise.all([fetchStatus(), fetchOverview()]);
+      setStatus(st);
+      setOverview(ov);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to connect to Water Sources API");
+    }
+  }, []);
+
+  useEffect(() => {
+    loadInitialData();
+  }, [loadInitialData]);
+
+  // If initial Bay Area ingestion is running on first boot, poll every 4s until complete.
+  useEffect(() => {
+    if (!status?.ingestRunning) return;
+    const id = window.setInterval(async () => {
+      try {
+        const st = await fetchStatus();
+        setStatus(st);
+        if (!st.ingestRunning) {
+          const ov = await fetchOverview();
+          setOverview(ov);
+        }
+      } catch {
+        // ignore transient poll errors
+      }
+    }, 4000);
+    return () => window.clearInterval(id);
+  }, [status?.ingestRunning]);
+
+  const runSearchAddress = useCallback(async (address: string) => {
+    setLoading(true);
+    setError(null);
+    setSelectedItem(null);
+    try {
+      const res = await lookupAddress(address);
+      setLookup(res);
+      setSidebarOpen(true);
+      const url = new URL(window.location.href);
+      url.searchParams.set("address", address);
+      window.history.replaceState({}, "", url.toString());
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Lookup failed");
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  const runSearchCoords = useCallback(async (lat: number, lon: number, label?: string) => {
+    setLoading(true);
+    setError(null);
+    setSelectedItem(null);
+    try {
+      const res = await lookupCoords(lat, lon, label);
+      setLookup(res);
+      setQueryText(res.query.matchedAddress);
+      setSidebarOpen(true);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Location lookup failed");
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  const runSearchPWSID = useCallback(async (pwsid: string) => {
+    setLoading(true);
+    setError(null);
+    setSelectedItem(null);
+    try {
+      const res = await lookupPWSID(pwsid);
+      setLookup(res);
+      setSidebarOpen(true);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "System lookup failed");
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  // Support shareable ?address=... URL query parameter
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const initialAddr = params.get("address");
+    if (initialAddr) {
+      setQueryText(initialAddr);
+      runSearchAddress(initialAddr);
+    }
+  }, [runSearchAddress]);
+
+  const handleFlyTo = useCallback((lat: number, lon: number, zoom?: number) => {
+    setFlyToTarget({ lat, lon, zoom, seq: Date.now() });
+  }, []);
+
+  const handleToggleLayer = useCallback((key: keyof LayerVisibility) => {
+    setLayers((prev) => ({ ...prev, [key]: !prev[key] }));
+  }, []);
+
+  return (
+    <div className="relative h-screen w-screen overflow-hidden bg-[#090d16]">
+      {/* Full-bleed MapLibre GL JS Map */}
+      <WaterMap
+        basemap={basemap}
+        layers={layers}
+        overview={overview}
+        lookup={lookup}
+        selectedItem={selectedItem}
+        flyToTarget={flyToTarget}
+        fitBoundsSeq={fitBoundsSeq}
+        onSelectItem={setSelectedItem}
+        onMapClickLookup={(lat, lon) => runSearchCoords(lat, lon)}
+        onSelectPWSID={runSearchPWSID}
+      />
+
+      {/* Top-right Map Basemap & Layer Controls */}
+      <div className="pointer-events-auto absolute right-3 top-3 z-20">
+        <LayerControls
+          basemap={basemap}
+          layers={layers}
+          onBasemapChange={setBasemap}
+          onToggleLayer={handleToggleLayer}
+        />
+      </div>
+
+      {/* Sidebar Collapse/Expand Toggle (when closed) */}
+      {!sidebarOpen && (
+        <button
+          type="button"
+          onClick={() => setSidebarOpen(true)}
+          className="absolute left-3 top-3 z-30 inline-flex items-center gap-2 rounded-xl border border-slate-700/80 bg-slate-950/90 px-3 py-2 text-xs font-semibold text-white shadow-xl backdrop-blur-xl hover:bg-slate-900"
+        >
+          <Droplets className="h-4 w-4 text-sky-400" />
+          <span>Water Sources</span>
+          <ChevronRight className="h-4 w-4 text-slate-400" />
+        </button>
+      )}
+
+      {/* Left Glassmorphic Explorer Panel */}
+      {sidebarOpen && (
+        <aside className="pointer-events-auto absolute bottom-3 left-3 top-3 z-30 flex w-[calc(100vw-1.5rem)] max-w-[420px] flex-col overflow-hidden rounded-2xl border border-slate-700/75 bg-[#0b1120]/90 shadow-2xl backdrop-blur-xl">
+          {/* Header */}
+          <div className="flex items-center justify-between border-b border-slate-800/90 px-4 py-3">
+            <div className="flex items-center gap-2.5">
+              <div className="flex h-8 w-8 items-center justify-center rounded-xl border border-sky-500/35 bg-sky-500/15 text-sky-400">
+                <Droplets className="h-4 w-4" />
+              </div>
+              <div>
+                <div className="flex items-center gap-1.5">
+                  <h1 className="text-sm font-bold tracking-tight text-white">
+                    Water Sources
+                  </h1>
+                  <span className="rounded-full border border-sky-500/30 bg-sky-500/10 px-1.5 py-0.5 text-[10px] font-semibold text-sky-300">
+                    Bay Area, CA
+                  </span>
+                </div>
+                <p className="text-[11px] text-slate-400">
+                  SWRCB · SDWIS · Aqueducts & Treatment
+                </p>
+              </div>
+            </div>
+            <div className="flex items-center gap-1">
+              <a
+                href="/"
+                title="Homelab Portal"
+                className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-800 hover:text-white"
+              >
+                <Home className="h-4 w-4" />
+              </a>
+              <button
+                type="button"
+                onClick={() => setSidebarOpen(false)}
+                title="Collapse panel"
+                className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-800 hover:text-white"
+              >
+                <ChevronLeft className="h-4 w-4" />
+              </button>
+            </div>
+          </div>
+
+          {/* Search Bar */}
+          <div className="border-b border-slate-800/80 px-4 py-3">
+            <SearchBar
+              value={queryText}
+              loading={loading}
+              onChange={setQueryText}
+              onSearchAddress={runSearchAddress}
+              onSelectCoords={runSearchCoords}
+              onSelectPWSID={runSearchPWSID}
+            />
+          </div>
+
+          {/* Scrollable Body */}
+          <div className="water-scroll flex-1 overflow-y-auto px-4 py-3">
+            {status?.ingestRunning && (
+              <div className="mb-3 flex items-center gap-2.5 rounded-xl border border-sky-500/35 bg-sky-500/10 p-3 text-xs text-sky-200">
+                <Loader2 className="h-4 w-4 shrink-0 animate-spin text-sky-400" />
+                <div>
+                  <div className="font-semibold">Loading SWRCB Bay Area Public Data…</div>
+                  <div className="text-[11px] text-sky-300/80">{status.ingestStage}</div>
+                </div>
+              </div>
+            )}
+
+            {error && (
+              <div className="mb-3 flex items-start gap-2 rounded-xl border border-rose-500/35 bg-rose-500/10 p-3 text-xs text-rose-200">
+                <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-rose-400" />
+                <span>{error}</span>
+              </div>
+            )}
+
+            {lookup ? (
+              <SupplyChainPanel
+                lookup={lookup}
+                onSelectPWSID={runSearchPWSID}
+                onFlyTo={handleFlyTo}
+                onSelectItem={setSelectedItem}
+                onFitSupplyChain={() => setFitBoundsSeq((s) => s + 1)}
+              />
+            ) : (
+              <div className="space-y-3">
+                <div className="rounded-2xl border border-slate-800 bg-slate-900/70 p-4">
+                  <h2 className="text-sm font-bold text-white">
+                    Where does your tap water come from?
+                  </h2>
+                  <p className="mt-1.5 text-xs leading-relaxed text-slate-300">
+                    Enter any Bay Area address above — or click a service area on the map — to
+                    trace the full journey from Sierra Nevada snowmelt, rivers, creeks, and aquifers
+                    through aqueducts, regional wholesalers, and water treatment plants to your tap.
+                  </p>
+                  <div className="mt-3 grid grid-cols-2 gap-2 text-[11px]">
+                    <div className="rounded-xl bg-slate-950/60 p-2.5">
+                      <div className="text-slate-400">Water Systems</div>
+                      <div className="mt-0.5 text-base font-bold text-white">
+                        {status?.counts.waterSystems.toLocaleString() ?? "—"}
+                      </div>
+                    </div>
+                    <div className="rounded-xl bg-slate-950/60 p-2.5">
+                      <div className="text-slate-400">SABL Boundaries</div>
+                      <div className="mt-0.5 text-base font-bold text-emerald-300">
+                        {status?.counts.serviceBoundaries.toLocaleString() ?? "—"}
+                      </div>
+                    </div>
+                    <div className="rounded-xl bg-slate-950/60 p-2.5">
+                      <div className="text-slate-400">SDWIS Facilities</div>
+                      <div className="mt-0.5 text-base font-bold text-amber-300">
+                        {status?.counts.facilities.toLocaleString() ?? "—"}
+                      </div>
+                    </div>
+                    <div className="rounded-xl bg-slate-950/60 p-2.5">
+                      <div className="text-slate-400">Mapped Aqueducts</div>
+                      <div className="mt-0.5 text-base font-bold text-sky-300">
+                        {status?.counts.aqueducts.toLocaleString() ?? "—"}
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="rounded-2xl border border-slate-800/80 bg-slate-900/50 p-3.5 text-[11px] text-slate-400">
+                  <div className="flex items-center gap-1.5 font-semibold text-slate-200">
+                    <Database className="h-3.5 w-3.5 text-sky-400" />
+                    100% Public Data Sources
+                  </div>
+                  <ul className="mt-1.5 space-y-1 pl-1">
+                    <li>• California SWRCB System Area Boundary Layer (SABL)</li>
+                    <li>• SWRCB Drinking Water Watch & EPA SDWIS Facilities/Treatments</li>
+                    <li>• SWRCB Electronic Annual Reports (EAR) & SAFER Risk Status</li>
+                    <li>• Agency Consumer Confidence Reports (Presidio, SFPUC, EBMUD, Valley Water, Marin, CCWD)</li>
+                  </ul>
+                </div>
+              </div>
+            )}
+          </div>
+
+          {/* Footer status strip */}
+          <div className="flex items-center justify-between border-t border-slate-800/90 px-4 py-2 text-[10px] text-slate-400">
+            <span className="flex items-center gap-1.5">
+              <span
+                className={`h-2 w-2 rounded-full ${
+                  status?.ok ? "bg-emerald-400" : "bg-amber-400"
+                }`}
+              />
+              {status?.counts.serviceBoundaries
+                ? `PostGIS · ${status.counts.serviceBoundaries} Bay Area boundaries`
+                : "PostGIS connected"}
+            </span>
+            {lookup && (
+              <button
+                type="button"
+                onClick={() => {
+                  setLookup(null);
+                  setSelectedItem(null);
+                  setQueryText("");
+                  const url = new URL(window.location.href);
+                  url.searchParams.delete("address");
+                  window.history.replaceState({}, "", url.toString());
+                }}
+                className="inline-flex items-center gap-1 text-slate-300 hover:text-white"
+              >
+                <RefreshCw className="h-3 w-3" />
+                Reset Overview
+              </button>
+            )}
+          </div>
+        </aside>
+      )}
+
+      {/* Selected Map Feature / Aqueduct Inspector Card (Bottom Right) */}
+      {selectedItem && (
+        <div className="pointer-events-auto absolute bottom-10 right-3 z-30 w-[calc(100vw-1.5rem)] max-w-md">
+          <FeatureDetailCard
+            item={selectedItem}
+            onClose={() => setSelectedItem(null)}
+            onFlyTo={handleFlyTo}
+          />
+        </div>
+      )}
+    </div>
+  );
+};
+
+export default App;

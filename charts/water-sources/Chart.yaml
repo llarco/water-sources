@@ -1,0 +1,6 @@
+apiVersion: v2
+name: water-sources
+description: California & Bay Area drinking water sources, aqueducts, treatment facilities, and SWRCB reports explorer
+type: application
+version: 0.1.0
+appVersion: "0.1.0"

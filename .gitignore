@@ -1,0 +1,6 @@
+bazel-*
+web/node_modules
+web/dist
+web/__tw_scan
+.DS_Store
+*.env

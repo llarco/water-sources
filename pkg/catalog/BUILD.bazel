@@ -1,0 +1,14 @@
+load("@rules_go//go:def.bzl", "go_library", "go_test")
+
+go_library(
+    name = "catalog",
+    srcs = ["bay_area_infra.go"],
+    importpath = "github.com/llarco/water-sources/pkg/catalog",
+    visibility = ["//visibility:public"],
+)
+
+go_test(
+    name = "catalog_test",
+    srcs = ["catalog_test.go"],
+    embed = [":catalog"],
+)

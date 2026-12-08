@@ -1,0 +1,46 @@
+load("@rules_oci//oci:defs.bzl", "oci_image", "oci_push")
+load("@rules_pkg//pkg:pkg.bzl", "pkg_tar")
+load("//platforms:transition.bzl", "linux_amd64_filegroup")
+
+pkg_tar(
+    name = "binary_tar",
+    srcs = ["//cmd/water-sources:water-sources"],
+    package_dir = "/app",
+)
+
+pkg_tar(
+    name = "static_tar",
+    srcs = ["//web:dist"],
+    package_dir = "/app/static",
+    strip_prefix = "/web/dist",
+)
+
+oci_image(
+    name = "image",
+    base = "@distroless_static",
+    entrypoint = ["/app/water-sources"],
+    env = {
+        "PORT": "8080",
+        "STATIC_DIR": "/app/static",
+    },
+    exposed_ports = ["8080/tcp"],
+    labels = {
+        "org.opencontainers.image.source": "https://github.com/llarco/water-sources",
+        "org.opencontainers.image.description": "California & Bay Area drinking water sources, aqueducts, treatment plants, and SWRCB data explorer",
+    },
+    tars = [
+        ":binary_tar",
+        ":static_tar",
+    ],
+)
+
+linux_amd64_filegroup(
+    name = "image_linux_amd64",
+    src = ":image",
+)
+
+oci_push(
+    name = "push",
+    image = ":image_linux_amd64",
+    repository = "ghcr.io/llarco/water-sources/server",
+)

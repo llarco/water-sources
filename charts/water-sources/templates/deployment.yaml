@@ -1,0 +1,68 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: water-sources
+  labels:
+    app: water-sources
+    {{- include "water-sources.labels" . | nindent 4 }}
+spec:
+  replicas: {{ .Values.replicas }}
+  selector:
+    matchLabels:
+      app: water-sources
+  template:
+    metadata:
+      labels:
+        app: water-sources
+        {{- include "water-sources.labels" . | nindent 8 }}
+    spec:
+      containers:
+        - name: water-sources
+          image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          args: ["serve"]
+          ports:
+            - name: http
+              containerPort: {{ .Values.port }}
+          env:
+            - name: PORT
+              value: "{{ .Values.port }}"
+            - name: STATIC_DIR
+              value: "/app/static"
+            - name: INGEST_COUNTIES
+              value: "{{ .Values.ingestCounties }}"
+            - name: AUTO_INGEST_ON_EMPTY
+              value: "{{ .Values.autoIngestOnEmpty }}"
+          envFrom:
+            - secretRef:
+                name: {{ .Values.dbSecretName }}
+          resources:
+            {{- toYaml .Values.resources | nindent 12 }}
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            initialDelaySeconds: 3
+            periodSeconds: 10
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            initialDelaySeconds: 10
+            periodSeconds: 30
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: water-sources
+  labels:
+    app: water-sources
+    {{- include "water-sources.labels" . | nindent 4 }}
+spec:
+  type: ClusterIP
+  selector:
+    app: water-sources
+  ports:
+    - name: http
+      port: {{ .Values.port }}
+      targetPort: http

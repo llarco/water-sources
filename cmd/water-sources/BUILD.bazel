@@ -1,0 +1,22 @@
+load("@rules_go//go:def.bzl", "go_binary", "go_library")
+
+go_library(
+    name = "water_sources_lib",
+    srcs = ["main.go"],
+    importpath = "github.com/llarco/water-sources/cmd/water-sources",
+    visibility = ["//visibility:private"],
+    deps = [
+        "//pkg/db",
+        "//pkg/ingest",
+        "//pkg/server",
+    ],
+)
+
+go_binary(
+    name = "water-sources",
+    embed = [":water_sources_lib"],
+    goarch = "amd64",
+    goos = "linux",
+    pure = "on",
+    visibility = ["//visibility:public"],
+)

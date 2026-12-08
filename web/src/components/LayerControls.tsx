@@ -1,0 +1,95 @@
+import React, { useState } from "react";
+import { Layers, Map as MapIcon } from "lucide-react";
+import type { BasemapId, LayerVisibility } from "../types/water";
+
+interface LayerControlsProps {
+  basemap: BasemapId;
+  layers: LayerVisibility;
+  onBasemapChange: (b: BasemapId) => void;
+  onToggleLayer: (k: keyof LayerVisibility) => void;
+}
+
+const LAYER_ITEMS: { key: keyof LayerVisibility; label: string; color: string }[] = [
+  { key: "aqueducts", label: "Aqueducts & Pipelines", color: "bg-sky-400" },
+  { key: "reservoirs", label: "Reservoirs", color: "bg-sky-300" },
+  { key: "treatmentPlants", label: "Treatment & UV Plants", color: "bg-amber-400" },
+  { key: "intakesAndCreeks", label: "Creeks & Intakes", color: "bg-emerald-400" },
+  { key: "intertiesAndGroundwater", label: "Interties & Wells", color: "bg-cyan-400" },
+  { key: "serviceBoundaries", label: "Service Boundaries (SABL)", color: "bg-emerald-500/70" },
+  { key: "backgroundCanals", label: "Other Bay Area Canals", color: "bg-slate-400" },
+];
+
+export const LayerControls: React.FC<LayerControlsProps> = ({
+  basemap,
+  layers,
+  onBasemapChange,
+  onToggleLayer,
+}) => {
+  const [open, setOpen] = useState(false);
+
+  return (
+    <div className="flex flex-col items-end gap-2">
+      {/* Basemap switcher pill */}
+      <div className="flex items-center gap-1 rounded-xl border border-slate-700/80 bg-slate-950/88 p-1 shadow-xl backdrop-blur-xl">
+        <MapIcon className="mx-1.5 h-3.5 w-3.5 text-slate-400" />
+        {(["dark", "terrain", "satellite"] as BasemapId[]).map((id) => (
+          <button
+            key={id}
+            type="button"
+            onClick={() => onBasemapChange(id)}
+            className={`rounded-lg px-2.5 py-1 text-[11px] font-medium capitalize transition ${
+              basemap === id
+                ? "bg-sky-500 text-slate-950 font-semibold"
+                : "text-slate-300 hover:bg-slate-800 hover:text-white"
+            }`}
+          >
+            {id}
+          </button>
+        ))}
+        <button
+          type="button"
+          onClick={() => setOpen((v) => !v)}
+          className={`ml-1 inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-medium transition ${
+            open
+              ? "border-sky-400/60 bg-sky-500/20 text-sky-200"
+              : "border-slate-700 bg-slate-900 text-slate-300 hover:bg-slate-800"
+          }`}
+        >
+          <Layers className="h-3.5 w-3.5" />
+          Layers
+        </button>
+      </div>
+
+      {/* Expandable Legend & Toggles */}
+      {open && (
+        <div className="w-60 rounded-2xl border border-slate-700/80 bg-slate-950/92 p-3 shadow-2xl backdrop-blur-xl">
+          <div className="mb-2 text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+            Map Layers & Legend
+          </div>
+          <div className="space-y-1.5">
+            {LAYER_ITEMS.map((item) => (
+              <label
+                key={item.key}
+                className="flex cursor-pointer items-center justify-between rounded-lg px-1.5 py-1 text-xs text-slate-200 hover:bg-slate-800/70"
+              >
+                <span className="flex items-center gap-2">
+                  <span className={`h-2.5 w-2.5 rounded-full ${item.color}`} />
+                  <span>{item.label}</span>
+                </span>
+                <input
+                  type="checkbox"
+                  checked={layers[item.key]}
+                  onChange={() => onToggleLayer(item.key)}
+                  className="h-3.5 w-3.5 accent-sky-400"
+                />
+              </label>
+            ))}
+          </div>
+          <div className="mt-2.5 border-t border-slate-800 pt-2 text-[10px] text-slate-400">
+            Tip: Right-click anywhere on the map to trace that spot&apos;s water supply.
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};

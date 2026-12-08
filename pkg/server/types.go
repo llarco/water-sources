@@ -1,0 +1,187 @@
+package server
+
+import "encoding/json"
+
+// GeoJSONFeature is a standard RFC 7946 GeoJSON feature.
+type GeoJSONFeature struct {
+	Type       string          `json:"type"`
+	ID         string          `json:"id,omitempty"`
+	Geometry   json.RawMessage `json:"geometry"`
+	Properties map[string]any  `json:"properties"`
+}
+
+// GeoJSONCollection is a standard RFC 7946 FeatureCollection.
+type GeoJSONCollection struct {
+	Type     string           `json:"type"`
+	Features []GeoJSONFeature `json:"features"`
+}
+
+func emptyFeatureCollection() GeoJSONCollection {
+	return GeoJSONCollection{
+		Type:     "FeatureCollection",
+		Features: []GeoJSONFeature{},
+	}
+}
+
+type QueryLocation struct {
+	Input          string  `json:"input"`
+	MatchedAddress string  `json:"matchedAddress"`
+	Lat            float64 `json:"lat"`
+	Lon            float64 `json:"lon"`
+	Geocoder       string  `json:"geocoder"`
+	MatchType      string  `json:"matchType"` // contains | nearest | pwsid
+}
+
+type BoundaryMatch struct {
+	PWSID          string  `json:"pwsid"`
+	Name           string  `json:"name"`
+	BoundaryType   string  `json:"boundaryType"`
+	VerifiedStatus string  `json:"verifiedStatus"`
+	County         string  `json:"county"`
+	AreaSqKm       float64 `json:"areaSqKm"`
+}
+
+type TreatmentDetail struct {
+	TreatmentID   string `json:"treatmentId"`
+	ProcessCode   string `json:"processCode"`
+	ObjectiveCode string `json:"objectiveCode"`
+	ObjectiveName string `json:"objectiveName"`
+	Description   string `json:"description"`
+}
+
+type FacilityDetail struct {
+	FacilityID       string            `json:"facilityId"`
+	Name             string            `json:"name"`
+	TypeCode         string            `json:"typeCode"`
+	TypeName         string            `json:"typeName"`
+	WaterTypeCode    string            `json:"waterTypeCode"`
+	AvailabilityCode string            `json:"availabilityCode"`
+	IsSource         bool              `json:"isSource"`
+	IsSourceTreated  bool              `json:"isSourceTreated"`
+	SellerPWSID      string            `json:"sellerPwsid,omitempty"`
+	SellerPWSName    string            `json:"sellerPwsName,omitempty"`
+	Lat              *float64          `json:"lat,omitempty"`
+	Lon              *float64          `json:"lon,omitempty"`
+	FeatureSlug      string            `json:"featureSlug,omitempty"`
+	Description      string            `json:"description,omitempty"`
+	Treatments       []TreatmentDetail `json:"treatments"`
+}
+
+type WholesaleEdge struct {
+	BuyerPWSID       string `json:"buyerPwsid"`
+	SellerPWSID      string `json:"sellerPwsid"`
+	SellerName       string `json:"sellerName"`
+	ConnectionName   string `json:"connectionName"`
+	WaterTypeCode    string `json:"waterTypeCode"`
+	AvailabilityCode string `json:"availabilityCode"`
+	Notes            string `json:"notes,omitempty"`
+	Source           string `json:"source"`
+}
+
+type ProductionSlice struct {
+	Year            int     `json:"year"`
+	TypeCode        string  `json:"typeCode"`
+	TypeName        string  `json:"typeName"`
+	QuantityAF      float64 `json:"quantityAf"`
+	QuantityGallons float64 `json:"quantityGallons"`
+	SharePercent    float64 `json:"sharePercent"`
+}
+
+type ViolationDetail struct {
+	ViolationID     string `json:"violationId"`
+	ContaminantCode string `json:"contaminantCode"`
+	CategoryCode    string `json:"categoryCode"`
+	IsHealthBased   bool   `json:"isHealthBased"`
+	Status          string `json:"status"`
+	BeginDate       string `json:"beginDate"`
+	EndDate         string `json:"endDate"`
+	RuleName        string `json:"ruleName"`
+}
+
+type WaterSystemDetail struct {
+	PWSID                   string            `json:"pwsid"`
+	Name                    string            `json:"name"`
+	Role                    string            `json:"role"` // retailer | wholesaler
+	Depth                   int               `json:"depth"`
+	County                  string            `json:"county"`
+	City                    string            `json:"city"`
+	RegulatingAgency        string            `json:"regulatingAgency"`
+	FederalType             string            `json:"federalType"`
+	OwnerType               string            `json:"ownerType"`
+	PrimarySourceCode       string            `json:"primarySourceCode"`
+	PrimarySourceName       string            `json:"primarySourceName"`
+	IsWholesaler            bool              `json:"isWholesaler"`
+	Population              int               `json:"population"`
+	ServiceConnections      int               `json:"serviceConnections"`
+	TreatmentPlantClass     string            `json:"treatmentPlantClass"`
+	DistributionSystemClass string            `json:"distributionSystemClass"`
+	SanitarySurveyDate      string            `json:"sanitarySurveyDate"`
+	SAFERStatus             string            `json:"saferStatus"`
+	Address                 string            `json:"address"`
+	Phone                   string            `json:"phone"`
+	Email                   string            `json:"email"`
+	CCRURL                  string            `json:"ccrUrl"`
+	WebsiteURL              string            `json:"websiteUrl"`
+	EARURL                  string            `json:"earUrl"`
+	DWWURL                  string            `json:"dwwUrl"`
+	Summary                 string            `json:"summary"`
+	Production              []ProductionSlice `json:"production"`
+	Facilities              []FacilityDetail  `json:"facilities"`
+	WholesaleLinks          []WholesaleEdge   `json:"wholesaleLinks"`
+	EmergencyInterties      []WholesaleEdge   `json:"emergencyInterties"`
+	Violations              []ViolationDetail `json:"violations"`
+}
+
+type MapLayers struct {
+	ServiceBoundaries GeoJSONCollection `json:"serviceBoundaries"`
+	Aqueducts         GeoJSONCollection `json:"aqueducts"`
+	WaterFeatures     GeoJSONCollection `json:"waterFeatures"`
+	BackgroundCanals  GeoJSONCollection `json:"backgroundCanals"`
+}
+
+type LookupResponse struct {
+	Query              QueryLocation       `json:"query"`
+	PrimaryPWSID       string              `json:"primaryPwsid"`
+	OverlappingSystems []BoundaryMatch     `json:"overlappingSystems"`
+	Systems            []WaterSystemDetail `json:"systems"`
+	MapLayers          MapLayers           `json:"mapLayers"`
+	Bounds             *[4]float64         `json:"bounds,omitempty"` // [minLon, minLat, maxLon, maxLat]
+}
+
+type OverviewResponse struct {
+	Aqueducts         GeoJSONCollection `json:"aqueducts"`
+	WaterFeatures     GeoJSONCollection `json:"waterFeatures"`
+	ServiceBoundaries GeoJSONCollection `json:"serviceBoundaries"`
+	Stats             StatusCounts      `json:"stats"`
+}
+
+type StatusCounts struct {
+	WaterSystems      int `json:"waterSystems"`
+	ServiceBoundaries int `json:"serviceBoundaries"`
+	Facilities        int `json:"facilities"`
+	Treatments        int `json:"treatments"`
+	WholesaleLinks    int `json:"wholesaleLinks"`
+	Aqueducts         int `json:"aqueducts"`
+	WaterFeatures     int `json:"waterFeatures"`
+}
+
+type IngestRunSummary struct {
+	ID              int64   `json:"id"`
+	StartedAt       string  `json:"startedAt"`
+	FinishedAt      *string `json:"finishedAt,omitempty"`
+	Status          string  `json:"status"`
+	Counties        string  `json:"counties"`
+	SystemsCount    int     `json:"systemsCount"`
+	BoundariesCount int     `json:"boundariesCount"`
+	FacilitiesCount int     `json:"facilitiesCount"`
+	AqueductsCount  int     `json:"aqueductsCount"`
+	ErrorText       string  `json:"errorText,omitempty"`
+}
+
+type StatusResponse struct {
+	OK            bool              `json:"ok"`
+	IngestRunning bool              `json:"ingestRunning"`
+	IngestStage   string            `json:"ingestStage"`
+	Counts        StatusCounts      `json:"counts"`
+	LastIngestRun *IngestRunSummary `json:"lastIngestRun,omitempty"`
+}

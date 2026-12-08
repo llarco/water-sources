@@ -1,0 +1,30 @@
+load("@web_npm//:defs.bzl", "npm_link_all_packages")
+load("@web_npm//web:typescript/package_json.bzl", tsc_bin = "bin")
+load("@web_npm//web:vite/package_json.bzl", vite_bin = "bin")
+
+package(default_visibility = ["//visibility:public"])
+
+npm_link_all_packages(name = "node_modules")
+
+_WEB_SRCS = glob(["src/**/*"]) + [
+    "index.html",
+    "package.json",
+    "tsconfig.json",
+    "vite.config.ts",
+    ":node_modules",
+]
+
+tsc_bin.tsc_test(
+    name = "typecheck_test",
+    args = ["--noEmit"],
+    chdir = package_name(),
+    data = _WEB_SRCS,
+)
+
+vite_bin.vite(
+    name = "dist",
+    srcs = _WEB_SRCS,
+    args = ["build"],
+    chdir = package_name(),
+    out_dirs = ["dist"],
+)

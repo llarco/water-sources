@@ -1,0 +1,42 @@
+{{- if .Values.ingestCron.enabled }}
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: water-sources-ingest
+  labels:
+    app: water-sources-ingest
+    {{- include "water-sources.labels" . | nindent 4 }}
+spec:
+  schedule: {{ .Values.ingestCron.schedule | quote }}
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 2
+  failedJobsHistoryLimit: 2
+  jobTemplate:
+    spec:
+      backoffLimit: 2
+      template:
+        metadata:
+          labels:
+            app: water-sources-ingest
+            {{- include "water-sources.labels" . | nindent 12 }}
+        spec:
+          restartPolicy: OnFailure
+          containers:
+            - name: ingest
+              image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"
+              imagePullPolicy: {{ .Values.image.pullPolicy }}
+              args: ["ingest"]
+              env:
+                - name: INGEST_COUNTIES
+                  value: "{{ .Values.ingestCounties }}"
+              envFrom:
+                - secretRef:
+                    name: {{ .Values.dbSecretName }}
+              resources:
+                requests:
+                  cpu: 100m
+                  memory: 256Mi
+                limits:
+                  cpu: 1000m
+                  memory: 1Gi
+{{- end }}

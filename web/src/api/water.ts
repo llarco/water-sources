@@ -1,0 +1,67 @@
+import type {
+  LookupResponse,
+  OverviewResponse,
+  StatusResponse,
+  SuggestResponse,
+} from "../types/water";
+
+/**
+ * Derive API base relative to the current mount path so the app works identically
+ * at `/` (local dev) and `/water/` (behind Traefik stripPrefix on jt.luislarco.com).
+ */
+function apiUrl(path: string): string {
+  const clean = path.replace(/^\/+/, "");
+  return `./${clean}`;
+}
+
+async function fetchJSON<T>(url: string, init?: RequestInit): Promise<T> {
+  const resp = await fetch(url, init);
+  const data = await resp.json().catch(() => ({}));
+  if (!resp.ok) {
+    const msg =
+      typeof data?.error === "string" ? data.error : `Request failed (${resp.status})`;
+    throw new Error(msg);
+  }
+  return data as T;
+}
+
+export function fetchStatus(): Promise<StatusResponse> {
+  return fetchJSON<StatusResponse>(apiUrl("api/status"));
+}
+
+export function fetchOverview(): Promise<OverviewResponse> {
+  return fetchJSON<OverviewResponse>(apiUrl("api/overview"));
+}
+
+export function lookupAddress(address: string): Promise<LookupResponse> {
+  const params = new URLSearchParams({ address });
+  return fetchJSON<LookupResponse>(apiUrl(`api/lookup?${params.toString()}`));
+}
+
+export function lookupCoords(
+  lat: number,
+  lon: number,
+  label?: string,
+): Promise<LookupResponse> {
+  const params = new URLSearchParams({
+    lat: lat.toFixed(6),
+    lon: lon.toFixed(6),
+  });
+  if (label) params.set("address", label);
+  return fetchJSON<LookupResponse>(apiUrl(`api/lookup?${params.toString()}`));
+}
+
+export function lookupPWSID(pwsid: string): Promise<LookupResponse> {
+  return fetchJSON<LookupResponse>(
+    apiUrl(`api/system/${encodeURIComponent(pwsid)}`),
+  );
+}
+
+export function fetchSuggestions(query: string): Promise<SuggestResponse> {
+  const params = new URLSearchParams({ q: query });
+  return fetchJSON<SuggestResponse>(apiUrl(`api/suggest?${params.toString()}`));
+}
+
+export function triggerIngest(): Promise<{ status: string }> {
+  return fetchJSON<{ status: string }>(apiUrl("api/ingest"), { method: "POST" });
+}

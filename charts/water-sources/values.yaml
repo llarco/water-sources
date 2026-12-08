@@ -1,0 +1,29 @@
+image:
+  repository: ghcr.io/llarco/water-sources/server
+  tag: "v0.1.0"
+  pullPolicy: IfNotPresent
+
+replicas: 1
+port: 8080
+
+# Secret synced by homelab-infra/host/sync-host.sh with shared Postgres credentials
+dbSecretName: "water-sources-db"
+
+# Comma-separated California counties to ingest (or "ALL" for statewide)
+ingestCounties: "SAN FRANCISCO,SAN MATEO,SANTA CLARA,ALAMEDA,CONTRA COSTA,MARIN,SONOMA,NAPA,SOLANO"
+
+# Automatically run initial Bay Area data ingest on startup if the database has no water systems yet
+autoIngestOnEmpty: "true"
+
+# Weekly CronJob to refresh SWRCB/SDWIS/EAR/CNRA public datasets
+ingestCron:
+  enabled: true
+  schedule: "0 3 * * 0"
+
+resources:
+  requests:
+    cpu: 50m
+    memory: 128Mi
+  limits:
+    cpu: 500m
+    memory: 512Mi
