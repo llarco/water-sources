@@ -311,7 +311,7 @@ export const App: React.FC = () => {
           </button>
           <a
             href="/"
-            title="Homelab Portal"
+            title="Home"
             className="ml-1 rounded-lg p-1 text-slate-400 hover:bg-slate-800 hover:text-white"
           >
             <Home className="h-3.5 w-3.5" />
@@ -388,7 +388,7 @@ export const App: React.FC = () => {
               )}
               <a
                 href="/"
-                title="Homelab Portal"
+                title="Home"
                 className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-800 hover:text-white"
               >
                 <Home className="h-4 w-4" />

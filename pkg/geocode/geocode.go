@@ -76,7 +76,7 @@ func (c *Client) geocodeCensus(ctx context.Context, address string) (*Result, er
 	if err != nil {
 		return nil, err
 	}
-	req.Header.Set("User-Agent", "water-sources/1.0 (https://jt.luislarco.com/water)")
+	req.Header.Set("User-Agent", "water-sources/1.0 (https://github.com/llarco/water-sources)")
 
 	resp, err := c.http.Do(req)
 	if err != nil {
@@ -131,7 +131,7 @@ func (c *Client) geocodeNominatim(ctx context.Context, address string) (*Result,
 	if err != nil {
 		return nil, err
 	}
-	req.Header.Set("User-Agent", "water-sources/1.0 (https://jt.luislarco.com/water)")
+	req.Header.Set("User-Agent", "water-sources/1.0 (https://github.com/llarco/water-sources)")
 
 	resp, err := c.http.Do(req)
 	if err != nil {
@@ -196,7 +196,7 @@ func (c *Client) suggestPhoton(ctx context.Context, query string) ([]Suggestion,
 	if err != nil {
 		return nil, err
 	}
-	req.Header.Set("User-Agent", "water-sources/1.0 (https://jt.luislarco.com/water)")
+	req.Header.Set("User-Agent", "water-sources/1.0 (https://github.com/llarco/water-sources)")
 
 	resp, err := c.http.Do(req)
 	if err != nil {
@@ -272,7 +272,7 @@ func (c *Client) suggestNominatim(ctx context.Context, query string) ([]Suggesti
 	if err != nil {
 		return nil, err
 	}
-	req.Header.Set("User-Agent", "water-sources/1.0 (https://jt.luislarco.com/water)")
+	req.Header.Set("User-Agent", "water-sources/1.0 (https://github.com/llarco/water-sources)")
 
 	resp, err := c.http.Do(req)
 	if err != nil {
@@ -326,7 +326,7 @@ func (c *Client) ReverseGeocode(ctx context.Context, lat, lon float64) string {
 	if err != nil {
 		return ""
 	}
-	req.Header.Set("User-Agent", "water-sources/1.0 (https://jt.luislarco.com/water)")
+	req.Header.Set("User-Agent", "water-sources/1.0 (https://github.com/llarco/water-sources)")
 
 	resp, err := c.http.Do(req)
 	if err != nil {

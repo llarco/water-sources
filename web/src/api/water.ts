@@ -8,7 +8,7 @@ import type {
 
 /**
  * Derive API base relative to the current mount path so the app works identically
- * at `/` (local dev) and `/water/` (behind Traefik stripPrefix on jt.luislarco.com).
+ * at `/` (local dev) and sub-path deployments (e.g. `/water/` behind a reverse proxy).
  */
 function apiUrl(path: string): string {
   const clean = path.replace(/^\/+/, "");
