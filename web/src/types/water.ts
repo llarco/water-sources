@@ -205,7 +205,7 @@ export interface SelectedMapItem {
   systemPwsids?: string[];
 }
 
-export type BasemapId = "dark" | "terrain" | "satellite";
+export type BasemapId = "dark" | "vector" | "terrain" | "satellite";
 
 export interface LayerVisibility {
   serviceBoundaries: boolean;

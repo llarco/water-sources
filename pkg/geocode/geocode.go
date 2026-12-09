@@ -170,19 +170,102 @@ func (c *Client) geocodeNominatim(ctx context.Context, address string) (*Result,
 	}, nil
 }
 
-// Suggest returns up to 5 California address suggestions from Nominatim.
+// Suggest returns up to 5 Bay Area / California address suggestions using Photon
+// (fast prefix-friendly OSM autocomplete) with Nominatim fallback.
 func (c *Client) Suggest(ctx context.Context, query string) ([]Suggestion, error) {
 	query = strings.TrimSpace(query)
 	if len(query) < 3 {
 		return nil, nil
 	}
+	if out, err := c.suggestPhoton(ctx, query); err == nil && len(out) > 0 {
+		return out, nil
+	}
+	return c.suggestNominatim(ctx, query)
+}
+
+func (c *Client) suggestPhoton(ctx context.Context, query string) ([]Suggestion, error) {
+	params := url.Values{}
+	params.Set("q", query)
+	params.Set("limit", "5")
+	params.Set("lat", "37.78")
+	params.Set("lon", "-122.42")
+	params.Set("bbox", "-123.6,36.8,-119.4,38.9")
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet,
+		"https://photon.komoot.io/api/?"+params.Encode(), nil)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("User-Agent", "water-sources/1.0 (https://jt.luislarco.com/water)")
+
+	resp, err := c.http.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("photon HTTP %d", resp.StatusCode)
+	}
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return nil, err
+	}
+	var fc struct {
+		Features []struct {
+			Geometry struct {
+				Coordinates [2]float64 `json:"coordinates"`
+			} `json:"geometry"`
+			Properties struct {
+				HouseNumber string `json:"housenumber"`
+				Street      string `json:"street"`
+				Name        string `json:"name"`
+				City        string `json:"city"`
+				State       string `json:"state"`
+				Postcode    string `json:"postcode"`
+			} `json:"properties"`
+		} `json:"features"`
+	}
+	if err := json.Unmarshal(body, &fc); err != nil {
+		return nil, err
+	}
+	out := make([]Suggestion, 0, len(fc.Features))
+	for _, f := range fc.Features {
+		p := f.Properties
+		parts := []string{}
+		streetLine := strings.TrimSpace(p.HouseNumber + " " + p.Street)
+		if streetLine != "" {
+			parts = append(parts, streetLine)
+		} else if p.Name != "" {
+			parts = append(parts, p.Name)
+		}
+		if p.City != "" {
+			parts = append(parts, p.City)
+		}
+		stateZip := strings.TrimSpace(p.State + " " + p.Postcode)
+		if stateZip != "" {
+			parts = append(parts, stateZip)
+		}
+		label := strings.Join(parts, ", ")
+		if label == "" {
+			continue
+		}
+		out = append(out, Suggestion{
+			Label: label,
+			Lat:   f.Geometry.Coordinates[1],
+			Lon:   f.Geometry.Coordinates[0],
+		})
+	}
+	return out, nil
+}
+
+func (c *Client) suggestNominatim(ctx context.Context, query string) ([]Suggestion, error) {
 	params := url.Values{}
 	params.Set("q", query)
 	params.Set("format", "json")
 	params.Set("limit", "5")
 	params.Set("countrycodes", "us")
-	params.Set("viewbox", "-123.6,38.9,-121.2,36.8") // Bay Area priority viewbox
-	params.Set("bounded", "0")
+	params.Set("viewbox", "-123.6,38.9,-121.2,36.8")
+	params.Set("bounded", "1")
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet,
 		"https://nominatim.openstreetmap.org/search?"+params.Encode(), nil)

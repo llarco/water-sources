@@ -24,49 +24,85 @@ interface WaterMapProps {
 
 const EMPTY_FC: GeoJSONCollection = { type: "FeatureCollection", features: [] };
 
-function buildBasemapStyle(basemap: BasemapId): StyleSpecification {
-  const sources: Record<string, { type: "raster"; tiles: string[]; tileSize: number; attribution: string }> = {
-    dark: {
-      type: "raster",
-      tiles: [
-        "https://a.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}@2x.png",
-        "https://b.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}@2x.png",
-        "https://c.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}@2x.png",
+function buildBasemapStyle(basemap: BasemapId): StyleSpecification | string {
+  // OpenFreeMap Liberty: 100% free, keyless, open-source OpenStreetMap vector tiles
+  if (basemap === "vector") {
+    return "https://tiles.openfreemap.org/styles/liberty";
+  }
+
+  const glyphs = "https://tiles.openfreemap.org/fonts/{fontstack}/{range}.pbf";
+
+  if (basemap === "dark") {
+    return {
+      version: 8,
+      glyphs,
+      sources: {
+        base: {
+          type: "raster",
+          tiles: [
+            "https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}",
+          ],
+          tileSize: 256,
+          attribution: "Tiles &copy; Esri &mdash; Esri, DeLorme, NAVTEQ",
+        },
+        labels: {
+          type: "raster",
+          tiles: [
+            "https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Reference/MapServer/tile/{z}/{y}/{x}",
+          ],
+          tileSize: 256,
+        },
+      },
+      layers: [
+        { id: "basemap-base", type: "raster", source: "base", minzoom: 0, maxzoom: 16 },
+        { id: "basemap-labels", type: "raster", source: "labels", minzoom: 0, maxzoom: 16 },
       ],
-      tileSize: 256,
-      attribution: "&copy; OpenStreetMap &copy; CARTO",
-    },
-    terrain: {
-      type: "raster",
-      tiles: [
-        "https://server.arcgisonline.com/ArcGIS/rest/services/World_Topo_Map/MapServer/tile/{z}/{y}/{x}",
+    };
+  }
+
+  if (basemap === "satellite") {
+    return {
+      version: 8,
+      glyphs,
+      sources: {
+        base: {
+          type: "raster",
+          tiles: [
+            "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}",
+          ],
+          tileSize: 256,
+          attribution: "Imagery &copy; Esri, Maxar, Earthstar Geographics",
+        },
+        labels: {
+          type: "raster",
+          tiles: [
+            "https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Reference/MapServer/tile/{z}/{y}/{x}",
+          ],
+          tileSize: 256,
+        },
+      },
+      layers: [
+        { id: "basemap-base", type: "raster", source: "base", minzoom: 0, maxzoom: 19 },
+        { id: "basemap-labels", type: "raster", source: "labels", minzoom: 0, maxzoom: 16, paint: { "raster-opacity": 0.85 } },
       ],
-      tileSize: 256,
-      attribution: "Tiles &copy; Esri &mdash; USGS, NOAA",
-    },
-    satellite: {
-      type: "raster",
-      tiles: [
-        "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}",
-      ],
-      tileSize: 256,
-      attribution: "Imagery &copy; Esri, Maxar, Earthstar Geographics",
-    },
-  };
+    };
+  }
 
   return {
     version: 8,
+    glyphs,
     sources: {
-      basemap: sources[basemap],
+      base: {
+        type: "raster",
+        tiles: [
+          "https://server.arcgisonline.com/ArcGIS/rest/services/World_Topo_Map/MapServer/tile/{z}/{y}/{x}",
+        ],
+        tileSize: 256,
+        attribution: "Tiles &copy; Esri &mdash; USGS, NOAA",
+      },
     },
     layers: [
-      {
-        id: "basemap-layer",
-        type: "raster",
-        source: "basemap",
-        minzoom: 0,
-        maxzoom: 19,
-      },
+      { id: "basemap-base", type: "raster", source: "base", minzoom: 0, maxzoom: 19 },
     ],
   };
 }
@@ -395,7 +431,7 @@ export const WaterMap: React.FC<WaterMapProps> = ({
       source: "water-features",
       layout: {
         "text-field": ["get", "name"],
-        "text-font": ["Open Sans Semibold", "Arial Unicode MS Bold"],
+        "text-font": ["Noto Sans Bold"],
         "text-size": 11,
         "text-offset": [0, 1.35],
         "text-anchor": "top",

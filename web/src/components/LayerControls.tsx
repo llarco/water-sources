@@ -32,7 +32,7 @@ export const LayerControls: React.FC<LayerControlsProps> = ({
       {/* Basemap switcher pill */}
       <div className="flex items-center gap-1 rounded-xl border border-slate-700/80 bg-slate-950/88 p-1 shadow-xl backdrop-blur-xl">
         <MapIcon className="mx-1.5 h-3.5 w-3.5 text-slate-400" />
-        {(["dark", "terrain", "satellite"] as BasemapId[]).map((id) => (
+        {(["dark", "vector", "terrain", "satellite"] as BasemapId[]).map((id) => (
           <button
             key={id}
             type="button"
