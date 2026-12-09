@@ -124,8 +124,8 @@ func (s *Server) isIngestAuthorized(r *http.Request) bool {
 }
 
 // geocodeCached checks the persistent Postgres geocode_cache before calling external
-// Census/Nominatim APIs, and stores fresh results for 30 days.
-func (s *Server) geocodeCached(ctx context.Context, address string) (*geocode.Result, error) {
+// geocoder APIs, and stores fresh results for 30 days.
+func (s *Server) geocodeCached(ctx context.Context, address, magicKey string) (*geocode.Result, error) {
 	normKey := "addr:" + strings.ToLower(strings.TrimSpace(address))
 	var matched, src string
 	var lat, lon float64
@@ -144,7 +144,7 @@ func (s *Server) geocodeCached(ctx context.Context, address string) (*geocode.Re
 		}, nil
 	}
 
-	res, err := s.geocoder.Geocode(ctx, address)
+	res, err := s.geocoder.GeocodeWithMagicKey(ctx, address, magicKey)
 	if err != nil {
 		return nil, err
 	}

@@ -23,37 +23,58 @@ type Result struct {
 
 // Suggestion represents an autocomplete candidate.
 type Suggestion struct {
-	Label string  `json:"label"`
-	Lat   float64 `json:"lat"`
-	Lon   float64 `json:"lon"`
+	Label    string  `json:"label"`
+	Lat      float64 `json:"lat"`
+	Lon      float64 `json:"lon"`
+	MagicKey string  `json:"magicKey,omitempty"`
 }
 
-// Client performs free, keyless geocoding via US Census Geocoder with OpenStreetMap Nominatim fallback.
+// Client performs free, keyless geocoding & autocomplete via ArcGIS World Geocoder
+// with US Census Geocoder and OpenStreetMap Nominatim fallbacks.
 type Client struct {
 	http *http.Client
 }
 
-// NewClient creates a geocoder client.
+// NewClient creates a geocoder client with keep-alive connection pooling.
 func NewClient() *Client {
+	tr := &http.Transport{
+		MaxIdleConns:        32,
+		MaxIdleConnsPerHost: 16,
+		IdleConnTimeout:     90 * time.Second,
+	}
 	return &Client{
-		http: &http.Client{Timeout: 12 * time.Second},
+		http: &http.Client{
+			Timeout:   8 * time.Second,
+			Transport: tr,
+		},
 	}
 }
 
 // Geocode resolves a free-text address into WGS84 coordinates.
 func (c *Client) Geocode(ctx context.Context, address string) (*Result, error) {
+	return c.GeocodeWithMagicKey(ctx, address, "")
+}
+
+// GeocodeWithMagicKey resolves a free-text address (optionally pinned to an
+// ArcGIS autocomplete magicKey) into WGS84 coordinates.
+func (c *Client) GeocodeWithMagicKey(ctx context.Context, address, magicKey string) (*Result, error) {
 	address = strings.TrimSpace(address)
+	magicKey = strings.TrimSpace(magicKey)
 	if address == "" {
 		return nil, fmt.Errorf("address is required")
 	}
 
-	// Append ", CA" hint if user omitted state so Bay Area queries match cleanly.
+	// Append ", CA" hint if user omitted state so Northern/Central CA queries match cleanly.
 	queryAddr := address
 	upper := strings.ToUpper(address)
-	if !strings.Contains(upper, " CA") && !strings.Contains(upper, "CALIFORNIA") {
+	if magicKey == "" && !strings.Contains(upper, " CA") && !strings.Contains(upper, "CALIFORNIA") {
 		queryAddr = address + ", CA"
 	}
 
+	if res, err := c.geocodeArcGIS(ctx, queryAddr, magicKey); err == nil && res != nil {
+		res.Input = address
+		return res, nil
+	}
 	if res, err := c.geocodeCensus(ctx, queryAddr); err == nil && res != nil {
 		res.Input = address
 		return res, nil
@@ -65,13 +86,84 @@ func (c *Client) Geocode(ctx context.Context, address string) (*Result, error) {
 	return nil, fmt.Errorf("could not geocode address %q — try including city and ZIP code (e.g. 1235 Ramsel Ct, San Francisco, CA 94129)", address)
 }
 
+func (c *Client) geocodeArcGIS(ctx context.Context, address, magicKey string) (*Result, error) {
+	subCtx, cancel := context.WithTimeout(ctx, 3500*time.Millisecond)
+	defer cancel()
+
+	params := url.Values{}
+	params.Set("SingleLine", address)
+	if magicKey != "" {
+		params.Set("magicKey", magicKey)
+	} else {
+		params.Set("searchExtent", "-123.6,35.75,-119.4,39.4")
+	}
+	params.Set("countryCode", "USA")
+	params.Set("maxLocations", "1")
+	params.Set("outFields", "Match_addr,RegionAbbr")
+	params.Set("f", "json")
+
+	req, err := http.NewRequestWithContext(subCtx, http.MethodGet,
+		"https://geocode.arcgis.com/arcgis/rest/services/World/GeocodeServer/findAddressCandidates?"+params.Encode(), nil)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("User-Agent", "water-sources/1.0 (https://github.com/llarco/water-sources)")
+
+	resp, err := c.http.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("arcgis geocode HTTP %d", resp.StatusCode)
+	}
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return nil, err
+	}
+
+	var parsed struct {
+		Candidates []struct {
+			Address  string  `json:"address"`
+			Score    float64 `json:"score"`
+			Location struct {
+				X float64 `json:"x"`
+				Y float64 `json:"y"`
+			} `json:"location"`
+		} `json:"candidates"`
+	}
+	if err := json.Unmarshal(body, &parsed); err != nil {
+		return nil, err
+	}
+	if len(parsed.Candidates) == 0 {
+		return nil, fmt.Errorf("no arcgis matches")
+	}
+	cand := parsed.Candidates[0]
+	if cand.Score < 70 {
+		return nil, fmt.Errorf("low arcgis confidence %.1f", cand.Score)
+	}
+	lat, lon := cand.Location.Y, cand.Location.X
+	if lat < 32.4 || lat > 42.1 || lon < -124.6 || lon > -114.0 {
+		return nil, fmt.Errorf("arcgis match outside California")
+	}
+	return &Result{
+		MatchedAddress: cleanArcGISLabel(cand.Address),
+		Lat:            lat,
+		Lon:            lon,
+		Source:         "ArcGIS World Geocoder",
+	}, nil
+}
+
 func (c *Client) geocodeCensus(ctx context.Context, address string) (*Result, error) {
+	subCtx, cancel := context.WithTimeout(ctx, 4*time.Second)
+	defer cancel()
+
 	params := url.Values{}
 	params.Set("address", address)
 	params.Set("benchmark", "Public_AR_Current")
 	params.Set("format", "json")
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet,
+	req, err := http.NewRequestWithContext(subCtx, http.MethodGet,
 		"https://geocoding.geo.census.gov/geocoder/locations/onelineaddress?"+params.Encode(), nil)
 	if err != nil {
 		return nil, err
@@ -118,6 +210,9 @@ func (c *Client) geocodeCensus(ctx context.Context, address string) (*Result, er
 }
 
 func (c *Client) geocodeNominatim(ctx context.Context, address string) (*Result, error) {
+	subCtx, cancel := context.WithTimeout(ctx, 4*time.Second)
+	defer cancel()
+
 	params := url.Values{}
 	params.Set("q", address)
 	params.Set("format", "json")
@@ -126,7 +221,7 @@ func (c *Client) geocodeNominatim(ctx context.Context, address string) (*Result,
 	// Viewbox roughly covering California (lon1, lat1, lon2, lat2)
 	params.Set("viewbox", "-124.5,42.1,-114.0,32.5")
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet,
+	req, err := http.NewRequestWithContext(subCtx, http.MethodGet,
 		"https://nominatim.openstreetmap.org/search?"+params.Encode(), nil)
 	if err != nil {
 		return nil, err
@@ -170,29 +265,53 @@ func (c *Client) geocodeNominatim(ctx context.Context, address string) (*Result,
 	}, nil
 }
 
-// Suggest returns up to 5 Bay Area / California address suggestions using Photon
-// (fast prefix-friendly OSM autocomplete) with Nominatim fallback.
+// Suggest returns up to 5 Northern & Central California address/place suggestions
+// using ArcGIS World Geocoder's fast prefix-friendly suggest API (~100-250ms)
+// with a tight-timeout OpenStreetMap Nominatim fallback.
 func (c *Client) Suggest(ctx context.Context, query string) ([]Suggestion, error) {
 	query = strings.TrimSpace(query)
 	if len(query) < 3 {
 		return nil, nil
 	}
-	if out, err := c.suggestPhoton(ctx, query); err == nil && len(out) > 0 {
+	if out, err := c.suggestArcGIS(ctx, query); err == nil && len(out) > 0 {
 		return out, nil
 	}
 	return c.suggestNominatim(ctx, query)
 }
 
-func (c *Client) suggestPhoton(ctx context.Context, query string) ([]Suggestion, error) {
-	params := url.Values{}
-	params.Set("q", query)
-	params.Set("limit", "5")
-	params.Set("lat", "37.85")
-	params.Set("lon", "-121.85")
-	params.Set("bbox", "-123.6,35.75,-119.4,39.4")
+func cleanArcGISLabel(raw string) string {
+	s := strings.TrimSpace(raw)
+	s = strings.ReplaceAll(s, ", USA (", " (")
+	s = strings.ReplaceAll(s, ", United States (", " (")
+	s = strings.TrimSuffix(s, ", USA")
+	s = strings.TrimSuffix(s, ", United States")
+	return strings.TrimSpace(s)
+}
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet,
-		"https://photon.komoot.io/api/?"+params.Encode(), nil)
+// baseSuggestKey strips trailing parenthetical disambiguators like " (Sacramento County)"
+// so near-duplicate ArcGIS locality suggestions collapse cleanly.
+func baseSuggestKey(label string) string {
+	s := strings.TrimSpace(label)
+	if idx := strings.Index(s, " ("); idx > 0 && strings.HasSuffix(s, ")") {
+		s = strings.TrimSpace(s[:idx])
+	}
+	return strings.ToLower(s)
+}
+
+func (c *Client) suggestArcGIS(ctx context.Context, query string) ([]Suggestion, error) {
+	subCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+
+	params := url.Values{}
+	params.Set("text", query)
+	params.Set("searchExtent", "-123.6,35.75,-119.4,39.4")
+	params.Set("countryCode", "USA")
+	params.Set("category", "Address,Postal,Populated Place")
+	params.Set("maxSuggestions", "7")
+	params.Set("f", "json")
+
+	req, err := http.NewRequestWithContext(subCtx, http.MethodGet,
+		"https://geocode.arcgis.com/arcgis/rest/services/World/GeocodeServer/suggest?"+params.Encode(), nil)
 	if err != nil {
 		return nil, err
 	}
@@ -204,70 +323,61 @@ func (c *Client) suggestPhoton(ctx context.Context, query string) ([]Suggestion,
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("photon HTTP %d", resp.StatusCode)
+		return nil, fmt.Errorf("arcgis suggest HTTP %d", resp.StatusCode)
 	}
 	body, err := io.ReadAll(resp.Body)
 	if err != nil {
 		return nil, err
 	}
-	var fc struct {
-		Features []struct {
-			Geometry struct {
-				Coordinates [2]float64 `json:"coordinates"`
-			} `json:"geometry"`
-			Properties struct {
-				HouseNumber string `json:"housenumber"`
-				Street      string `json:"street"`
-				Name        string `json:"name"`
-				City        string `json:"city"`
-				State       string `json:"state"`
-				Postcode    string `json:"postcode"`
-			} `json:"properties"`
-		} `json:"features"`
+	var parsed struct {
+		Suggestions []struct {
+			Text         string `json:"text"`
+			MagicKey     string `json:"magicKey"`
+			IsCollection bool   `json:"isCollection"`
+		} `json:"suggestions"`
 	}
-	if err := json.Unmarshal(body, &fc); err != nil {
+	if err := json.Unmarshal(body, &parsed); err != nil {
 		return nil, err
 	}
-	out := make([]Suggestion, 0, len(fc.Features))
-	for _, f := range fc.Features {
-		p := f.Properties
-		parts := []string{}
-		streetLine := strings.TrimSpace(p.HouseNumber + " " + p.Street)
-		if streetLine != "" {
-			parts = append(parts, streetLine)
-		} else if p.Name != "" {
-			parts = append(parts, p.Name)
+	out := make([]Suggestion, 0, 5)
+	seen := make(map[string]bool, 8)
+	for _, s := range parsed.Suggestions {
+		if s.IsCollection {
+			continue
 		}
-		if p.City != "" {
-			parts = append(parts, p.City)
-		}
-		stateZip := strings.TrimSpace(p.State + " " + p.Postcode)
-		if stateZip != "" {
-			parts = append(parts, stateZip)
-		}
-		label := strings.Join(parts, ", ")
+		label := cleanArcGISLabel(s.Text)
 		if label == "" {
 			continue
 		}
+		key := baseSuggestKey(label)
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
 		out = append(out, Suggestion{
-			Label: label,
-			Lat:   f.Geometry.Coordinates[1],
-			Lon:   f.Geometry.Coordinates[0],
+			Label:    label,
+			MagicKey: s.MagicKey,
 		})
+		if len(out) >= 5 {
+			break
+		}
 	}
 	return out, nil
 }
 
 func (c *Client) suggestNominatim(ctx context.Context, query string) ([]Suggestion, error) {
+	subCtx, cancel := context.WithTimeout(ctx, 2500*time.Millisecond)
+	defer cancel()
+
 	params := url.Values{}
 	params.Set("q", query)
 	params.Set("format", "json")
 	params.Set("limit", "5")
 	params.Set("countrycodes", "us")
-	params.Set("viewbox", "-123.6,38.9,-121.2,36.8")
+	params.Set("viewbox", "-123.6,39.4,-119.4,35.75")
 	params.Set("bounded", "1")
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet,
+	req, err := http.NewRequestWithContext(subCtx, http.MethodGet,
 		"https://nominatim.openstreetmap.org/search?"+params.Encode(), nil)
 	if err != nil {
 		return nil, err

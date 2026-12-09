@@ -10,7 +10,7 @@ interface SearchBarProps {
   dropdownDirection?: "up" | "down";
   compactPresets?: boolean;
   onChange: (v: string) => void;
-  onSearchAddress: (address: string) => void;
+  onSearchAddress: (address: string, magicKey?: string) => void;
   onSelectCoords: (lat: number, lon: number, label: string) => void;
   onSelectPWSID: (pwsid: string) => void;
   onUseMyLocation?: () => void;
@@ -57,7 +57,9 @@ export const SearchBar: React.FC<SearchBarProps> = ({
 }) => {
   const [suggest, setSuggest] = useState<SuggestResponse | null>(null);
   const [open, setOpen] = useState(false);
+  const [suggesting, setSuggesting] = useState(false);
   const timerRef = useRef<number | null>(null);
+  const abortRef = useRef<AbortController | null>(null);
   const wrapRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -67,31 +69,58 @@ export const SearchBar: React.FC<SearchBarProps> = ({
       }
     };
     document.addEventListener("mousedown", onDocClick);
-    return () => document.removeEventListener("mousedown", onDocClick);
+    return () => {
+      document.removeEventListener("mousedown", onDocClick);
+      if (timerRef.current) window.clearTimeout(timerRef.current);
+      abortRef.current?.abort();
+    };
   }, []);
+
+  const cancelPendingSuggest = () => {
+    if (timerRef.current) {
+      window.clearTimeout(timerRef.current);
+      timerRef.current = null;
+    }
+    if (abortRef.current) {
+      abortRef.current.abort();
+      abortRef.current = null;
+    }
+    setSuggesting(false);
+  };
 
   const handleInputChange = (next: string) => {
     onChange(next);
-    if (timerRef.current) window.clearTimeout(timerRef.current);
-    if (next.trim().length < 3) {
+    cancelPendingSuggest();
+    const trimmed = next.trim();
+    if (trimmed.length < 2) {
       setSuggest(null);
       setOpen(false);
       return;
     }
+    setSuggesting(true);
     timerRef.current = window.setTimeout(async () => {
+      const controller = new AbortController();
+      abortRef.current = controller;
       try {
-        const res = await fetchSuggestions(next.trim());
+        const res = await fetchSuggestions(trimmed, controller.signal);
+        if (controller.signal.aborted) return;
         setSuggest(res);
         setOpen(res.suggestions.length > 0 || res.systems.length > 0);
-      } catch {
+      } catch (err) {
+        if (err instanceof DOMException && err.name === "AbortError") return;
         setSuggest(null);
+      } finally {
+        if (abortRef.current === controller) {
+          setSuggesting(false);
+        }
       }
-    }, 300);
+    }, 150);
   };
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!value.trim()) return;
+    cancelPendingSuggest();
     setOpen(false);
     onSearchAddress(value.trim());
   };
@@ -101,7 +130,11 @@ export const SearchBar: React.FC<SearchBarProps> = ({
       <div className="flex items-center gap-1.5">
         <form onSubmit={handleSubmit} className="relative flex-1">
           <div className="relative flex items-center">
-            <Search className="pointer-events-none absolute left-3 h-4 w-4 text-slate-400" />
+            {suggesting ? (
+              <Loader2 className="pointer-events-none absolute left-3 h-4 w-4 animate-spin text-sky-400" />
+            ) : (
+              <Search className="pointer-events-none absolute left-3 h-4 w-4 text-slate-400" />
+            )}
             <input
               type="text"
               value={value}
@@ -118,6 +151,7 @@ export const SearchBar: React.FC<SearchBarProps> = ({
               <button
                 type="button"
                 onClick={() => {
+                  cancelPendingSuggest();
                   onChange("");
                   setSuggest(null);
                   setOpen(false);
@@ -153,9 +187,14 @@ export const SearchBar: React.FC<SearchBarProps> = ({
                       key={idx}
                       type="button"
                       onClick={() => {
+                        cancelPendingSuggest();
                         setOpen(false);
                         onChange(s.label);
-                        onSelectCoords(s.lat, s.lon, s.label);
+                        if (s.lat !== 0 || s.lon !== 0) {
+                          onSelectCoords(s.lat, s.lon, s.label);
+                        } else {
+                          onSearchAddress(s.label, s.magicKey);
+                        }
                       }}
                       className="flex w-full items-start gap-2 rounded-lg px-2 py-1.5 text-left text-xs text-slate-200 hover:bg-slate-800"
                     >

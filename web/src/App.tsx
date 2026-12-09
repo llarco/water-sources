@@ -116,12 +116,12 @@ export const App: React.FC = () => {
     setMobileSheet((prev) => (prev === "detail" ? "summary" : prev));
   }, []);
 
-  const runSearchAddress = useCallback(async (address: string) => {
+  const runSearchAddress = useCallback(async (address: string, magicKey?: string) => {
     setLoading(true);
     setError(null);
     setSelectedItem(null);
     try {
-      const res = await lookupAddress(address);
+      const res = await lookupAddress(address, magicKey);
       setLookup(res);
       setSidebarOpen(true);
       setMobileSheet("summary");

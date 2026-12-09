@@ -34,8 +34,9 @@ export function fetchOverview(): Promise<OverviewResponse> {
   return fetchJSON<OverviewResponse>(apiUrl("api/overview"));
 }
 
-export function lookupAddress(address: string): Promise<LookupResponse> {
+export function lookupAddress(address: string, magicKey?: string): Promise<LookupResponse> {
   const params = new URLSearchParams({ address });
+  if (magicKey) params.set("magicKey", magicKey);
   return fetchJSON<LookupResponse>(apiUrl(`api/lookup?${params.toString()}`));
 }
 
@@ -58,9 +59,12 @@ export function lookupPWSID(pwsid: string): Promise<LookupResponse> {
   );
 }
 
-export function fetchSuggestions(query: string): Promise<SuggestResponse> {
+export function fetchSuggestions(
+  query: string,
+  signal?: AbortSignal,
+): Promise<SuggestResponse> {
   const params = new URLSearchParams({ q: query });
-  return fetchJSON<SuggestResponse>(apiUrl(`api/suggest?${params.toString()}`));
+  return fetchJSON<SuggestResponse>(apiUrl(`api/suggest?${params.toString()}`), { signal });
 }
 
 export function fetchWaterMains(

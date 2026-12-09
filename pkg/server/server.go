@@ -568,6 +568,7 @@ func (s *Server) handleLookup(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 
 	address := strings.TrimSpace(r.URL.Query().Get("address"))
+	magicKey := strings.TrimSpace(r.URL.Query().Get("magicKey"))
 	latStr := strings.TrimSpace(r.URL.Query().Get("lat"))
 	lonStr := strings.TrimSpace(r.URL.Query().Get("lon"))
 	pwsid := strings.TrimSpace(r.URL.Query().Get("pwsid"))
@@ -629,7 +630,7 @@ func (s *Server) handleLookup(w http.ResponseWriter, r *http.Request) {
 			serveCachedJSON(w, r, cached, "public, max-age=120")
 			return
 		}
-		res, err := s.geocodeCached(ctx, address)
+		res, err := s.geocodeCached(ctx, address, magicKey)
 		if err != nil {
 			writeError(w, http.StatusBadRequest, err.Error())
 			return
@@ -687,7 +688,7 @@ func (s *Server) handleSuggest(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	q := strings.TrimSpace(r.URL.Query().Get("q"))
-	if len(q) < 3 {
+	if len(q) < 2 {
 		writeJSON(w, http.StatusOK, map[string]any{"suggestions": []any{}, "systems": []any{}})
 		return
 	}
@@ -698,33 +699,55 @@ func (s *Server) handleSuggest(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx := r.Context()
 
-	// Fast local water system search
 	type sysMatch struct {
 		PWSID  string `json:"pwsid"`
 		Name   string `json:"name"`
 		County string `json:"county"`
 	}
 	sysMatches := []sysMatch{}
-	rows, err := s.pool.Query(ctx, `
-		SELECT pwsid, name, county
-		FROM water_systems
-		WHERE UPPER(name) LIKE '%' || UPPER($1) || '%'
-		   OR UPPER(pwsid) LIKE '%' || UPPER($1) || '%'
-		ORDER BY population DESC
-		LIMIT 5
-	`, q)
-	if err == nil {
-		for rows.Next() {
-			var sm sysMatch
-			if rows.Scan(&sm.PWSID, &sm.Name, &sm.County) == nil {
-				sysMatches = append(sysMatches, sm)
-			}
-		}
-		rows.Close()
-	}
+	var suggestions []geocode.Suggestion
+	var suggestErr error
 
-	// Address suggestions from Photon/Nominatim
-	suggestions, _ := s.geocoder.Suggest(ctx, q)
+	// Run fast local Postgres water-system lookup and external address autocomplete
+	// concurrently so total latency is bounded by the single fastest upstream (~150-250ms).
+	var wg sync.WaitGroup
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		rows, err := s.pool.Query(ctx, `
+			SELECT pwsid, name, county
+			FROM water_systems
+			WHERE UPPER(name) LIKE '%' || UPPER($1) || '%'
+			   OR UPPER(city) LIKE '%' || UPPER($1) || '%'
+			   OR UPPER(pwsid) LIKE '%' || UPPER($1) || '%'
+			ORDER BY
+				CASE
+					WHEN UPPER(name) LIKE UPPER($1) || '%' OR UPPER(city) LIKE UPPER($1) || '%' THEN 0
+					ELSE 1
+				END,
+				population DESC
+			LIMIT 5
+		`, q)
+		if err == nil {
+			for rows.Next() {
+				var sm sysMatch
+				if rows.Scan(&sm.PWSID, &sm.Name, &sm.County) == nil {
+					sysMatches = append(sysMatches, sm)
+				}
+			}
+			rows.Close()
+		}
+	}()
+
+	if len(q) >= 3 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			suggestions, suggestErr = s.geocoder.Suggest(ctx, q)
+		}()
+	}
+	wg.Wait()
+
 	if suggestions == nil {
 		suggestions = []geocode.Suggestion{}
 	}
@@ -732,10 +755,13 @@ func (s *Server) handleSuggest(w http.ResponseWriter, r *http.Request) {
 		"suggestions": suggestions,
 		"systems":     sysMatches,
 	}
-	if payload, err := buildCachedPayload(resp, 10*time.Minute); err == nil {
-		s.suggestCache.set(cacheKey, payload)
-		serveCachedJSON(w, r, payload, "public, max-age=120")
-		return
+	// Cache successful lookups for 10 minutes (avoid caching transient upstream timeouts).
+	if suggestErr == nil || len(suggestions) > 0 {
+		if payload, err := buildCachedPayload(resp, 10*time.Minute); err == nil {
+			s.suggestCache.set(cacheKey, payload)
+			serveCachedJSON(w, r, payload, "public, max-age=120")
+			return
+		}
 	}
 	writeJSON(w, http.StatusOK, resp)
 }
