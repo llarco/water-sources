@@ -127,7 +127,7 @@ func (r *Runner) ingestDWRLocalCanals(ctx context.Context) (int, error) {
 				{{-121.8169, 37.4926}, {-121.8450, 37.5420}, {-121.8832, 37.5855}},
 				{{-121.8490, 37.5730}, {-121.8832, 37.5855}},
 				// Peninsula continuation snapped to exact DWR Pulgas Water Temple endpoint (-122.31721, 37.48327)
-				// -> Crystal Springs -> San Andreas -> Harry Tracy WTP -> SF Sunset -> Arguello Gate
+				// -> Crystal Springs -> San Andreas -> Harry Tracy WTP -> Merced Manor -> Sunset Reservoir -> Arguello Gate
 				{
 					{-122.31721, 37.48327},
 					{-122.3380, 37.5010},
@@ -136,8 +136,15 @@ func (r *Runner) ingestDWRLocalCanals(ctx context.Context) (int, error) {
 					{-122.4112, 37.5825},
 					{-122.4357, 37.6247},
 					{-122.4560, 37.6880},
-					{-122.4820, 37.7565},
+					{-122.47856, 37.73334},
+					{-122.48380, 37.75099},
 					{-122.4586, 37.7891},
+				},
+				// East SF Branch: Harry Tracy WTP -> University Mound Reservoir
+				{
+					{-122.4357, 37.6247},
+					{-122.4210, 37.6760},
+					{-122.41241, 37.72680},
 				},
 				// Pilarcitos feeder into San Andreas Reservoir
 				{{-122.4214, 37.5476}, {-122.4112, 37.5825}},

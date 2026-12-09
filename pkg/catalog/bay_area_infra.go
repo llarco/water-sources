@@ -229,8 +229,15 @@ var Aqueducts = []AqueductDef{
 				{-122.4112, 37.5825}, // San Andreas Reservoir
 				{-122.4357, 37.6247}, // Harry Tracy WTP (San Bruno)
 				{-122.4560, 37.6880}, // Daly City / Colma Transmission
-				{-122.4820, 37.7565}, // Sunset Reservoir (San Francisco)
+				{-122.4786, 37.7333}, // Merced Manor Reservoir (San Francisco)
+				{-122.4838, 37.7510}, // Sunset Reservoir (San Francisco)
 				{-122.4586, 37.7891}, // Arguello Gate Intertie (Presidio)
+			},
+			// Crystal Springs Pipeline East Branch -> University Mound Reservoir (Downtown / East SF)
+			{
+				{-122.4357, 37.6247}, // Harry Tracy WTP
+				{-122.4210, 37.6760}, // San Bruno / South SF Corridor
+				{-122.4124, 37.7268}, // University Mound Reservoir (San Francisco)
 			},
 			// Cherry Lake & Lake Eleanor feeder to Early Intake
 			{
@@ -757,6 +764,51 @@ var WaterFeatures = []WaterFeatureDef{
 		Lat:           37.6247,
 		Lon:           -122.4357,
 		Description:   "Primary SFPUC Peninsula water treatment plant (140 MGD) in San Bruno using ozonation, coagulation, flocculation, anthracite/sand filtration, fluoridation, and chloramination for San Francisco and northern Peninsula cities.",
+		SourceURL:     "https://www.sfpuc.gov/about-us/our-systems/water-system",
+	},
+	{
+		Slug:          "sf-sunset-reservoir",
+		Name:          "Sunset Reservoir (San Francisco)",
+		FeatureType:   "reservoir",
+		SystemPWSIDs:  []string{"CA3810011", "CA3810001", "CA3810700"},
+		MatchPatterns: []string{"SUNSET RESERVOIR"},
+		County:        "SAN FRANCISCO",
+		Watershed:     "SFPUC Terminal Storage (Sunset District)",
+		CapacityAF:    542,
+		ElevationFt:   385,
+		Lat:           37.75099,
+		Lon:           -122.48380,
+		Description:   "San Francisco's largest in-city drinking water reservoir (176.7 million gallons across North & South basins between 24th–28th Ave and Ortega–Quintara). Receives treated Hetch Hetchy & Peninsula water from Harry Tracy WTP blended with Westside groundwater, and is topped with a 5-megawatt solar array.",
+		SourceURL:     "https://www.sfpuc.gov/about-us/our-systems/water-system",
+	},
+	{
+		Slug:          "sf-university-mound-reservoir",
+		Name:          "University Mound Reservoir (San Francisco)",
+		FeatureType:   "reservoir",
+		SystemPWSIDs:  []string{"CA3810011", "CA3810001"},
+		MatchPatterns: []string{"UNIVERSITY MOUND"},
+		County:        "SAN FRANCISCO",
+		Watershed:     "SFPUC Terminal Storage (Portola)",
+		CapacityAF:    432,
+		ElevationFt:   172,
+		Lat:           37.72680,
+		Lon:           -122.41241,
+		Description:   "Major 140.9-million-gallon covered SFPUC terminal reservoir in the Portola district supplying downtown, Mission, SoMa, and eastern San Francisco.",
+		SourceURL:     "https://www.sfpuc.gov/about-us/our-systems/water-system",
+	},
+	{
+		Slug:          "sf-merced-manor-reservoir",
+		Name:          "Merced Manor Reservoir (San Francisco)",
+		FeatureType:   "reservoir",
+		SystemPWSIDs:  []string{"CA3810011", "CA3810001"},
+		MatchPatterns: []string{"MERCED MANOR"},
+		County:        "SAN FRANCISCO",
+		Watershed:     "SFPUC Terminal Storage (Parkside)",
+		CapacityAF:    29,
+		ElevationFt:   188,
+		Lat:           37.73334,
+		Lon:           -122.47856,
+		Description:   "9.5-million-gallon covered SFPUC storage reservoir at Sloat Blvd & 22nd Ave along the Sunset transmission corridor serving southwestern San Francisco.",
 		SourceURL:     "https://www.sfpuc.gov/about-us/our-systems/water-system",
 	},
 	{
