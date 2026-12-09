@@ -316,7 +316,8 @@ func (s *Server) buildLookupResponse(ctx context.Context, q QueryLocation, prima
 			ST_AsGeoJSON(geom, 5)
 		FROM water_features
 		WHERE system_pwsids && $1::text[]
-		ORDER BY feature_type, name
+		ORDER BY CASE WHEN slug NOT LIKE 'dsod-%' AND slug NOT LIKE 'muni-%' THEN 0 ELSE 1 END,
+			capacity_af DESC, feature_type, name
 	`, orderedPWSIDs)
 	if err == nil {
 		for fRows.Next() {

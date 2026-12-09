@@ -208,7 +208,8 @@ func (s *Server) handleOverview(w http.ResponseWriter, r *http.Request) {
 			capacity_af, capacity_mgd, elevation_ft, lat, lon, description, source_url,
 			ST_AsGeoJSON(geom, 5)
 		FROM water_features
-		ORDER BY feature_type, name
+		ORDER BY CASE WHEN slug NOT LIKE 'dsod-%' AND slug NOT LIKE 'muni-%' THEN 0 ELSE 1 END,
+			capacity_af DESC, feature_type, name
 	`)
 	if err == nil {
 		for fRows.Next() {
@@ -517,6 +518,18 @@ func (s *Server) handleTriggerIngest(w http.ResponseWriter, r *http.Request) {
 			"status":             "completed",
 			"environmentalSites": sites,
 			"pfasDetections":     pfas,
+		})
+		return
+	}
+	if only == "reservoirs" {
+		n, err := s.ingestor.RunReservoirsOnly(r.Context())
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{
+			"status":     "completed",
+			"reservoirs": n,
 		})
 		return
 	}

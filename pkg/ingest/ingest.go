@@ -131,6 +131,14 @@ func (r *Runner) Run(ctx context.Context, opts Options) error {
 		log.Printf("[ingest] upgraded %d aqueducts with official DWR surveyed GIS geometry", dwrCount)
 	}
 
+	// 1c. Ingest public Bay Area municipal reservoirs (CA DWR DSOD + municipal tanks)
+	r.setStage("fetching California DWR DSOD & municipal reservoirs")
+	if resCount, err := r.IngestPublicReservoirs(ctx); err != nil {
+		log.Printf("[ingest] WARN: public reservoirs ingest partial error: %v", err)
+	} else {
+		log.Printf("[ingest] loaded %d public Bay Area reservoirs/tanks", resCount)
+	}
+
 	// 2. Ingest SWRCB Drinking Water Watch (DWW) Public Water System metadata CSV
 	r.setStage("fetching SWRCB Drinking Water Watch CSV")
 	sysCount, err := r.ingestDWW(ctx, opts.Counties)
@@ -259,6 +267,16 @@ func (r *Runner) RunMainsOnly(ctx context.Context) (int, error) {
 // USACE FUDS polygons, EPA Federal/Military PFAS sites, and EPA UCMR + SWRCB GAMA PFAS detections.
 func (r *Runner) RunEnvironmentalOnly(ctx context.Context) (int, int, error) {
 	return r.IngestEnvironmentalAndPFAS(ctx)
+}
+
+// RunReservoirsOnly refreshes the curated infrastructure catalog (including covered urban
+// distribution reservoirs like Summit Reservoir in Berkeley) and ingests all Bay Area public
+// reservoirs from CA DWR DSOD + municipal water tank GIS feeds.
+func (r *Runner) RunReservoirsOnly(ctx context.Context) (int, error) {
+	if _, _, err := r.seedCatalog(ctx); err != nil {
+		return 0, err
+	}
+	return r.IngestPublicReservoirs(ctx)
 }
 
 func (r *Runner) seedCatalog(ctx context.Context) (int, int, error) {

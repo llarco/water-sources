@@ -112,8 +112,10 @@ func (r *Runner) ingestDWRLocalCanals(ctx context.Context) (int, error) {
 	//    - `hetch-hetchy-aqueduct` = EXACT DWR surveyed GIS centerline (accuracy='surveyed', SOLID line)
 	//    - `hetch-hetchy-tunnels-corridor` = Canyon Tunnel, Dumbarton Bay Tunnel, Peninsula buried mains & local feeders (accuracy='approximate', DASHED line)
 	if len(hetchGeoms) > 0 {
+		// Flows east -> west from Early Intake (-119.966, 37.874) to Pulgas Water Temple (-122.317, 37.483)
 		if err := r.replaceAqueductWithGeoJSONs(ctx, "hetch-hetchy-aqueduct", hetchGeoms,
 			"California DWR GIS (i12 Canals & Aqueducts — Surveyed Centerline)", "surveyed",
+			-119.9661, 37.8736, -122.3172, 37.4833,
 		); err == nil {
 			upgraded++
 		}
@@ -167,8 +169,10 @@ func (r *Runner) ingestDWRLocalCanals(ctx context.Context) (int, error) {
 
 	// 2. Mokelumne Aqueduct: surveyed DWR centerline (SOLID) + East Bay tunnel/reservoir spur (DASHED)
 	if len(mokelumneGeoms) > 0 {
+		// Flows east -> west from Pardee Reservoir (-120.850, 38.257) to Orinda/Walnut Creek (-122.147, 37.892)
 		if err := r.replaceAqueductWithGeoJSONs(ctx, "mokelumne-aqueduct", mokelumneGeoms,
 			"California DWR GIS (i12 Canals & Aqueducts — Surveyed Centerline)", "surveyed",
+			-120.8501, 38.2571, -122.1471, 37.8921,
 		); err == nil {
 			upgraded++
 		}
@@ -196,8 +200,10 @@ func (r *Runner) ingestDWRLocalCanals(ctx context.Context) (int, error) {
 
 	// 3. Los Vaqueros Pipeline (SOLID DWR) + Contra Costa Canal corridor (DASHED approximate)
 	if len(losVaquerosGeoms) > 0 {
+		// Flows northeast -> southwest from Old River/Transfer Station (-121.690, 37.877) to Los Vaqueros (-121.730, 37.833)
 		if err := r.replaceAqueductWithGeoJSONs(ctx, "contra-costa-canal", losVaquerosGeoms,
 			"California DWR GIS (i12 Los Vaqueros Pipeline — Surveyed Centerline)", "surveyed",
+			-121.6900, 37.8770, -121.7300, 37.8330,
 		); err == nil {
 			upgraded++
 		}
@@ -254,15 +260,19 @@ func (r *Runner) ingestDWRSWPCenterline(ctx context.Context) (int, error) {
 
 	upgraded := 0
 	if len(southBay) > 0 {
+		// Flows northeast -> southwest from Bethany Forebay (-121.614, 37.781) toward San Jose (-121.850, 37.280)
 		if err := r.replaceAqueductWithGeoJSONs(ctx, "south-bay-aqueduct", southBay,
 			"California DWR Geodetic Centerline (i17 State Water Project)", "surveyed",
+			-121.6135, 37.7810, -121.8500, 37.2800,
 		); err == nil {
 			upgraded++
 		}
 	}
 	if len(northBay) > 0 {
+		// Flows east -> west from Barker Slough (-121.796, 38.274) to Napa/Vallejo (-122.225, 38.226)
 		if err := r.replaceAqueductWithGeoJSONs(ctx, "north-bay-aqueduct", northBay,
 			"California DWR Geodetic Centerline (i17 State Water Project)", "surveyed",
+			-121.7960, 38.2740, -122.2250, 38.2260,
 		); err == nil {
 			upgraded++
 		}
@@ -282,16 +292,28 @@ func (r *Runner) ingestDWRSWPCenterline(ctx context.Context) (int, error) {
 				SELECT ST_Multi(ST_CollectionExtract(ST_LineMerge(ST_Collect(geom)), 2)) AS geom
 				FROM clipped
 				WHERE NOT ST_IsEmpty(geom)
+			),
+			oriented AS (
+				SELECT ST_Multi(ST_Collect(
+					CASE
+						WHEN ((ST_X(ST_EndPoint(d.geom)) - ST_X(ST_StartPoint(d.geom))) * ($5 - $4)
+							+ (ST_Y(ST_EndPoint(d.geom)) - ST_Y(ST_StartPoint(d.geom))) * ($7 - $6)) < 0
+						THEN ST_Reverse(d.geom)
+						ELSE d.geom
+					END
+				)) AS geom
+				FROM merged, LATERAL ST_Dump(merged.geom) AS d
 			)
 			UPDATE aqueducts
-			SET geom = ST_Multi(ST_SimplifyPreserveTopology(merged.geom, 0.00008)),
+			SET geom = ST_Multi(ST_SimplifyPreserveTopology(oriented.geom, 0.00008)),
 				data_source = $3,
 				accuracy = 'surveyed'
-			FROM merged
+			FROM oriented
 			WHERE aqueducts.slug = $1
-			  AND merged.geom IS NOT NULL
-			  AND NOT ST_IsEmpty(merged.geom)
-		`, "california-aqueduct-north", caAqNorth, "California DWR Geodetic Centerline (i17 State Water Project)")
+			  AND oriented.geom IS NOT NULL
+			  AND NOT ST_IsEmpty(oriented.geom)
+		`, "california-aqueduct-north", caAqNorth, "California DWR Geodetic Centerline (i17 State Water Project)",
+			-121.5940, -120.8830, 37.8380, 36.9800)
 		if err == nil {
 			upgraded++
 		}
@@ -300,7 +322,16 @@ func (r *Runner) ingestDWRSWPCenterline(ctx context.Context) (int, error) {
 	return upgraded, nil
 }
 
-func (r *Runner) replaceAqueductWithGeoJSONs(ctx context.Context, slug string, geojsons []string, dataSource, accuracy string) error {
+// replaceAqueductWithGeoJSONs merges surveyed DWR segments and orients every LineString part
+// so its vertices run from upstream source (srcLon, srcLat) toward downstream destination
+// (dstLon, dstLat), ensuring animated water-flow dashes travel in the true physical flow direction.
+func (r *Runner) replaceAqueductWithGeoJSONs(
+	ctx context.Context,
+	slug string,
+	geojsons []string,
+	dataSource, accuracy string,
+	srcLon, srcLat, dstLon, dstLat float64,
+) error {
 	_, err := r.pool.Exec(ctx, `
 		WITH raw AS (
 			SELECT ST_Force2D(ST_SetSRID(ST_GeomFromGeoJSON(g), 4326)) AS geom
@@ -310,16 +341,27 @@ func (r *Runner) replaceAqueductWithGeoJSONs(ctx context.Context, slug string, g
 			SELECT ST_Multi(ST_CollectionExtract(ST_LineMerge(ST_Collect(geom)), 2)) AS geom
 			FROM raw
 			WHERE NOT ST_IsEmpty(geom)
+		),
+		oriented AS (
+			SELECT ST_Multi(ST_Collect(
+				CASE
+					WHEN ((ST_X(ST_EndPoint(d.geom)) - ST_X(ST_StartPoint(d.geom))) * ($7 - $5)
+						+ (ST_Y(ST_EndPoint(d.geom)) - ST_Y(ST_StartPoint(d.geom))) * ($8 - $6)) < 0
+					THEN ST_Reverse(d.geom)
+					ELSE d.geom
+				END
+			)) AS geom
+			FROM merged, LATERAL ST_Dump(merged.geom) AS d
 		)
 		UPDATE aqueducts
-		SET geom = ST_Multi(ST_SimplifyPreserveTopology(merged.geom, 0.00008)),
+		SET geom = ST_Multi(ST_SimplifyPreserveTopology(oriented.geom, 0.00008)),
 			data_source = $3,
 			accuracy = $4
-		FROM merged
+		FROM oriented
 		WHERE aqueducts.slug = $1
-		  AND merged.geom IS NOT NULL
-		  AND NOT ST_IsEmpty(merged.geom)
-	`, slug, geojsons, dataSource, accuracy)
+		  AND oriented.geom IS NOT NULL
+		  AND NOT ST_IsEmpty(oriented.geom)
+	`, slug, geojsons, dataSource, accuracy, srcLon, srcLat, dstLon, dstLat)
 	return err
 }
 

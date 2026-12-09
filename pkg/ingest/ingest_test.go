@@ -67,3 +67,19 @@ func TestDecodeEnviroStorMediaAndNPL(t *testing.T) {
 		t.Fatalf("expected Deleted NPL to be inactive")
 	}
 }
+
+func TestDSODReservoirFiltering(t *testing.T) {
+	kv := parseDSODPopup("Dam_Name: Piedmont<br>County: Alameda<br>Owner_Name: East Bay Municipal Utility District<br>Capacity_acre_feet: 60.00")
+	if kv["Dam_Name"] != "Piedmont" || kv["County"] != "Alameda" {
+		t.Fatalf("unexpected DSOD popup parse: %v", kv)
+	}
+	if !isPublicWaterReservoir(kv["Owner_Name"], "", kv["Dam_Name"]) {
+		t.Fatalf("expected EBMUD reservoir to pass filter")
+	}
+	if isPublicWaterReservoir("E & J Gallo Winery", "Private", "Pond 1") {
+		t.Fatalf("expected private winery pond to be filtered out")
+	}
+	if isPublicWaterReservoir("Central Contra Costa Sanitary District", "District", "Clearwell Phase 2") {
+		t.Fatalf("expected sanitary district pond to be filtered out")
+	}
+}
