@@ -123,6 +123,14 @@ func (r *Runner) Run(ctx context.Context, opts Options) error {
 	}
 	log.Printf("[ingest] seeded %d aqueducts, %d verified public water features", aqCount, featCount)
 
+	// 1b. Upgrade aqueduct paths with official California DWR surveyed GIS centerlines
+	r.setStage("fetching California DWR surveyed aqueduct centerlines (i12 & i17)")
+	if dwrCount, err := r.ingestDWRAqueducts(ctx); err != nil {
+		log.Printf("[ingest] WARN: DWR aqueduct centerline upgrade partial error: %v", err)
+	} else {
+		log.Printf("[ingest] upgraded %d aqueducts with official DWR surveyed GIS geometry", dwrCount)
+	}
+
 	// 2. Ingest SWRCB Drinking Water Watch (DWW) Public Water System metadata CSV
 	r.setStage("fetching SWRCB Drinking Water Watch CSV")
 	sysCount, err := r.ingestDWW(ctx, opts.Counties)
@@ -201,6 +209,14 @@ func (r *Runner) Run(ctx context.Context, opts Options) error {
 	log.Printf("[ingest] DONE! systems=%d boundaries=%d facilities=%d aqueducts=%d",
 		dbSystems, dbBoundaries, dbFacilities, dbAqueducts)
 	return nil
+}
+
+// RunAqueductsOnly refreshes the catalog and official California DWR surveyed aqueduct centerlines.
+func (r *Runner) RunAqueductsOnly(ctx context.Context) (int, error) {
+	if _, _, err := r.seedCatalog(ctx); err != nil {
+		return 0, err
+	}
+	return r.ingestDWRAqueducts(ctx)
 }
 
 func (r *Runner) seedCatalog(ctx context.Context) (int, int, error) {

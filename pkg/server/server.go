@@ -396,6 +396,18 @@ func (s *Server) handleSuggest(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleTriggerIngest(w http.ResponseWriter, r *http.Request) {
+	if strings.EqualFold(strings.TrimSpace(r.URL.Query().Get("only")), "aqueducts") {
+		n, err := s.ingestor.RunAqueductsOnly(r.Context())
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{
+			"status":            "completed",
+			"upgradedAqueducts": n,
+		})
+		return
+	}
 	running, stage := s.ingestor.State()
 	if running {
 		writeJSON(w, http.StatusConflict, map[string]any{
