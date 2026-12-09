@@ -15,6 +15,15 @@
     font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", system-ui, sans-serif;
     -webkit-tap-highlight-color: transparent;
   }
+
+  button,
+  a,
+  input,
+  select,
+  textarea,
+  [role="button"] {
+    touch-action: manipulation;
+  }
 }
 
 /* Custom sleek MapLibre popup & attribution styling */

@@ -280,7 +280,7 @@ export const App: React.FC = () => {
   }, []);
 
   return (
-    <div className="relative h-[100dvh] w-screen overflow-hidden bg-[#090d16]">
+    <div className="fixed inset-0 overflow-hidden bg-[#090d16]">
       {/* Full-bleed MapLibre GL JS Map */}
       <WaterMap
         basemap={basemap}
@@ -643,10 +643,11 @@ export const App: React.FC = () => {
       )}
 
       {/* ==================== MOBILE BOTTOM SHEET (< lg) ==================== */}
-      <section className="pointer-events-none fixed inset-x-0 bottom-0 z-30 flex flex-col justify-end lg:hidden">
+      <section className="pointer-events-none absolute inset-x-0 bottom-0 z-30 flex flex-col justify-end lg:hidden">
         <div
-          className={`pointer-events-auto flex flex-col rounded-t-3xl border-t border-slate-700/80 bg-[#0b1120]/94 shadow-[0_-12px_40px_rgba(0,0,0,0.65)] backdrop-blur-xl transition-all duration-300 ${
-            mobileSheet === "detail" ? "max-h-[84dvh]" : "max-h-[48dvh]"
+          onTouchStart={(e) => e.stopPropagation()}
+          className={`pointer-events-auto flex touch-manipulation flex-col rounded-t-3xl border-t border-slate-700/80 bg-[#0b1120]/[0.98] shadow-[0_-12px_40px_rgba(0,0,0,0.7)] ${
+            mobileSheet === "detail" ? "max-h-[84dvh]" : "max-h-[82dvh]"
           }`}
         >
           {/* Tap handle bar */}
@@ -701,12 +702,12 @@ export const App: React.FC = () => {
                 </div>
               )}
 
-              {!lookup && regions.length > 0 && (
-                <div className="no-scrollbar flex items-center gap-1.5 overflow-x-auto pb-0.5">
+              {!lookup && (
+                <div className="no-scrollbar flex min-h-[26px] items-center gap-1.5 overflow-x-auto pb-0.5">
                   <button
                     type="button"
                     onClick={() => handleSelectRegion(null)}
-                    className={`shrink-0 rounded-full border px-2.5 py-0.5 text-[10px] font-semibold transition ${
+                    className={`shrink-0 touch-manipulation rounded-full border px-2.5 py-0.5 text-[10px] font-semibold transition ${
                       activeRegion === "ALL"
                         ? "border-sky-400/70 bg-sky-500/20 text-sky-200"
                         : "border-slate-700/80 bg-slate-900/80 text-slate-400"
@@ -714,20 +715,24 @@ export const App: React.FC = () => {
                   >
                     All CA (18)
                   </button>
-                  {regions.map((r) => (
-                    <button
-                      key={r.code}
-                      type="button"
-                      onClick={() => handleSelectRegion(activeRegion === r.code ? null : r)}
-                      className={`shrink-0 rounded-full border px-2.5 py-0.5 text-[10px] font-semibold transition ${
-                        activeRegion === r.code
-                          ? "border-sky-400/70 bg-sky-500/20 text-sky-200"
-                          : "border-slate-700/80 bg-slate-900/80 text-slate-300"
-                      }`}
-                    >
-                      R{r.boardNumber} · {r.shortName}
-                    </button>
-                  ))}
+                  {regions.length > 0 ? (
+                    regions.map((r) => (
+                      <button
+                        key={r.code}
+                        type="button"
+                        onClick={() => handleSelectRegion(activeRegion === r.code ? null : r)}
+                        className={`shrink-0 touch-manipulation rounded-full border px-2.5 py-0.5 text-[10px] font-semibold transition ${
+                          activeRegion === r.code
+                            ? "border-sky-400/70 bg-sky-500/20 text-sky-200"
+                            : "border-slate-700/80 bg-slate-900/80 text-slate-300"
+                        }`}
+                      >
+                        R{r.boardNumber} · {r.shortName}
+                      </button>
+                    ))
+                  ) : (
+                    <span className="text-[10px] text-slate-500">Loading SWRCB regions…</span>
+                  )}
                 </div>
               )}
 

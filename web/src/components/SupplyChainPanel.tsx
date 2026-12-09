@@ -105,7 +105,7 @@ const QualitySamplesBox: React.FC<{ samples: WaterQualitySample[] }> = ({ sample
       <button
         type="button"
         onClick={() => setExpanded((v) => !v)}
-        className="flex w-full items-center justify-between text-[10px] font-semibold uppercase tracking-wider text-sky-300"
+        className="flex min-h-[36px] w-full select-none items-center justify-between rounded-lg py-1 text-left text-[10px] font-semibold uppercase tracking-wider text-sky-300 active:bg-slate-800/70"
       >
         <span className="flex items-center gap-1.5">
           <FlaskConical className="h-3.5 w-3.5 text-sky-400" />
@@ -237,7 +237,7 @@ const LegalAndAcademicCard: React.FC<{
       <button
         type="button"
         onClick={() => setOpen((v) => !v)}
-        className="flex w-full items-center justify-between text-left"
+        className="flex min-h-[36px] w-full select-none items-center justify-between rounded-lg py-1 text-left active:bg-slate-800/70"
       >
         <span className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-slate-200">
           <Scale className="h-3.5 w-3.5 text-violet-400" />
@@ -517,7 +517,7 @@ const SystemCard: React.FC<{
           <button
             type="button"
             onClick={() => setShowAllFacilities((v) => !v)}
-            className="flex w-full items-center justify-between rounded-lg bg-slate-800/50 px-2.5 py-1.5 text-xs font-semibold text-slate-200 hover:bg-slate-800"
+            className="flex min-h-[38px] w-full select-none items-center justify-between rounded-lg bg-slate-800/50 px-2.5 py-2 text-xs font-semibold text-slate-200 active:bg-slate-700/80 hover:bg-slate-800"
           >
             <span className="flex items-center gap-1.5">
               <Factory className="h-3.5 w-3.5 text-amber-400" />
@@ -740,7 +740,7 @@ const EnvironmentalContextCard: React.FC<{
       <button
         type="button"
         onClick={() => setExpanded((v) => !v)}
-        className="flex w-full items-center justify-between gap-2 text-left"
+        className="flex min-h-[38px] w-full select-none items-center justify-between gap-2 rounded-lg py-1 text-left active:bg-slate-800/70"
       >
         <div className="flex items-center gap-2">
           <AlertTriangle className="h-4 w-4 shrink-0 text-rose-400" />

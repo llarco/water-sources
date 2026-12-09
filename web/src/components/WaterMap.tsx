@@ -1093,22 +1093,29 @@ export const WaterMap: React.FC<WaterMapProps> = ({
       [0, 3, 3, 1],
       [0, 3.5, 3, 0.5],
     ];
-    let step = 0;
-    let lastTs = 0;
-    const animate = (ts: number) => {
-      if (ts - lastTs > 85 && map.getLayer("aqueducts-flow")) {
-        lastTs = ts;
-        step = (step + 1) % dashArraySequence.length;
-        try {
-          map.setPaintProperty("aqueducts-flow", "line-dasharray", dashArraySequence[step]);
-        } catch {
-          // style reloading
+    // On mobile/touch devices, skip continuous WebGL dash-array repaints so iOS WebKit
+    // never drops or delays single taps on overlaid sheets, inputs, or collapsible buttons.
+    const isCoarsePointer =
+      window.innerWidth < 1024 ||
+      (typeof window.matchMedia === "function" && window.matchMedia("(pointer: coarse)").matches);
+    if (!isCoarsePointer) {
+      let step = 0;
+      let lastTs = 0;
+      const animate = (ts: number) => {
+        if (ts - lastTs > 85 && map.getLayer("aqueducts-flow")) {
+          lastTs = ts;
+          step = (step + 1) % dashArraySequence.length;
+          try {
+            map.setPaintProperty("aqueducts-flow", "line-dasharray", dashArraySequence[step]);
+          } catch {
+            // style reloading
+          }
         }
-      }
+        animFrameRef.current = requestAnimationFrame(animate);
+      };
+      if (animFrameRef.current) cancelAnimationFrame(animFrameRef.current);
       animFrameRef.current = requestAnimationFrame(animate);
-    };
-    if (animFrameRef.current) cancelAnimationFrame(animFrameRef.current);
-    animFrameRef.current = requestAnimationFrame(animate);
+    }
   };
 
   // Initialize MapLibre once (centered on full Northern & Central CA SWRCB overview by default)
