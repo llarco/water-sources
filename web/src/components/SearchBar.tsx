@@ -105,7 +105,11 @@ export const SearchBar: React.FC<SearchBarProps> = ({
         const res = await fetchSuggestions(trimmed, controller.signal);
         if (controller.signal.aborted) return;
         setSuggest(res);
-        setOpen(res.suggestions.length > 0 || res.systems.length > 0);
+        setOpen(
+          res.suggestions.length > 0 ||
+            res.systems.length > 0 ||
+            trimmed.length >= 3,
+        );
       } catch (err) {
         if (err instanceof DOMException && err.name === "AbortError") return;
         setSuggest(null);
@@ -171,63 +175,84 @@ export const SearchBar: React.FC<SearchBarProps> = ({
             </button>
           </div>
 
-          {open && suggest && (suggest.systems.length > 0 || suggest.suggestions.length > 0) && (
+          {open && suggest && (
             <div
               className={`absolute left-0 right-0 z-50 overflow-hidden rounded-xl border border-slate-700/80 bg-slate-900/95 shadow-2xl backdrop-blur-xl ${
                 dropdownDirection === "up" ? "bottom-full mb-1.5" : "top-full mt-1.5"
               }`}
             >
-              {suggest.suggestions.length > 0 && (
-                <div className="p-1.5">
-                  <div className="px-2 py-1 text-[10px] font-semibold uppercase tracking-wider text-slate-400">
-                    Addresses
-                  </div>
-                  {suggest.suggestions.map((s, idx) => (
-                    <button
-                      key={idx}
-                      type="button"
-                      onClick={() => {
-                        cancelPendingSuggest();
-                        setOpen(false);
-                        onChange(s.label);
-                        if (s.lat !== 0 || s.lon !== 0) {
-                          onSelectCoords(s.lat, s.lon, s.label);
-                        } else {
-                          onSearchAddress(s.label, s.magicKey);
-                        }
-                      }}
-                      className="flex w-full items-start gap-2 rounded-lg px-2 py-1.5 text-left text-xs text-slate-200 hover:bg-slate-800"
-                    >
-                      <MapPin className="mt-0.5 h-3.5 w-3.5 shrink-0 text-rose-400" />
-                      <span className="line-clamp-2">{s.label}</span>
-                    </button>
-                  ))}
+              {suggest.suggestions.length === 0 && suggest.systems.length === 0 ? (
+                <div className="px-3 py-2.5 text-xs text-slate-400">
+                  No covered Northern CA addresses or water systems match{" "}
+                  <span className="font-medium text-slate-200">&ldquo;{value.trim()}&rdquo;</span>.
                 </div>
-              )}
-              {suggest.systems.length > 0 && (
-                <div className="border-t border-slate-800 p-1.5">
-                  <div className="px-2 py-1 text-[10px] font-semibold uppercase tracking-wider text-slate-400">
-                    Water Systems (SWRCB)
-                  </div>
-                  {suggest.systems.map((sys) => (
-                    <button
-                      key={sys.pwsid}
-                      type="button"
-                      onClick={() => {
-                        setOpen(false);
-                        onChange(sys.name);
-                        onSelectPWSID(sys.pwsid);
-                      }}
-                      className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-xs text-slate-200 hover:bg-slate-800"
+              ) : (
+                <>
+                  {suggest.suggestions.length > 0 && (
+                    <div className="p-1.5">
+                      <div className="px-2 py-1 text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+                        Covered Addresses
+                      </div>
+                      {suggest.suggestions.map((s, idx) => (
+                        <button
+                          key={idx}
+                          type="button"
+                          onClick={() => {
+                            cancelPendingSuggest();
+                            setOpen(false);
+                            onChange(s.label);
+                            if (s.lat !== 0 || s.lon !== 0) {
+                              onSelectCoords(s.lat, s.lon, s.label);
+                            } else {
+                              onSearchAddress(s.label, s.magicKey);
+                            }
+                          }}
+                          className="flex w-full items-start gap-2 rounded-lg px-2 py-1.5 text-left text-xs text-slate-200 hover:bg-slate-800"
+                        >
+                          <MapPin className="mt-0.5 h-3.5 w-3.5 shrink-0 text-rose-400" />
+                          <div className="min-w-0 flex-1">
+                            <div className="line-clamp-2">{s.label}</div>
+                            {s.systemName && (
+                              <div className="truncate text-[10px] text-sky-400/90">
+                                {s.systemName}
+                              </div>
+                            )}
+                          </div>
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                  {suggest.systems.length > 0 && (
+                    <div
+                      className={`${
+                        suggest.suggestions.length > 0 ? "border-t border-slate-800 " : ""
+                      }p-1.5`}
                     >
-                      <Building2 className="h-3.5 w-3.5 shrink-0 text-sky-400" />
-                      <span className="truncate font-medium">{sys.name}</span>
-                      <span className="ml-auto shrink-0 font-mono text-[10px] text-slate-400">
-                        {sys.pwsid}
-                      </span>
-                    </button>
-                  ))}
-                </div>
+                      <div className="px-2 py-1 text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+                        Water Systems (SWRCB)
+                      </div>
+                      {suggest.systems.map((sys) => (
+                        <button
+                          key={sys.pwsid}
+                          type="button"
+                          onClick={() => {
+                            cancelPendingSuggest();
+                            setOpen(false);
+                            onChange(sys.name);
+                            onSelectPWSID(sys.pwsid);
+                          }}
+                          className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-xs text-slate-200 hover:bg-slate-800"
+                        >
+                          <Building2 className="h-3.5 w-3.5 shrink-0 text-sky-400" />
+                          <span className="truncate font-medium">{sys.name}</span>
+                          <span className="ml-auto shrink-0 font-mono text-[10px] text-slate-400">
+                            {sys.pwsid}
+                          </span>
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </>
               )}
             </div>
           )}

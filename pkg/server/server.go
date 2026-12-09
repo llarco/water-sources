@@ -595,6 +595,8 @@ func (s *Server) handleLookup(w http.ResponseWriter, r *http.Request) {
 
 	var q QueryLocation
 	var cacheKey string
+	hasCoords := false
+	var parsedLat, parsedLon float64
 	if latStr != "" && lonStr != "" {
 		lat, err1 := strconv.ParseFloat(latStr, 64)
 		lon, err2 := strconv.ParseFloat(lonStr, 64)
@@ -602,6 +604,14 @@ func (s *Server) handleLookup(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusBadRequest, "invalid lat/lon coordinates")
 			return
 		}
+		// Guard against Null Island (0,0) sent by stale clients when an address is also present.
+		if !(lat == 0 && lon == 0 && address != "") {
+			parsedLat, parsedLon = lat, lon
+			hasCoords = true
+		}
+	}
+	if hasCoords {
+		lat, lon := parsedLat, parsedLon
 		cacheKey = fmt.Sprintf("pt:%.4f,%.4f:%s", lat, lon, strings.ToLower(address))
 		if cached := s.lookupCache.get(cacheKey); cached != nil {
 			serveCachedJSON(w, r, cached, "public, max-age=120")
@@ -715,17 +725,18 @@ func (s *Server) handleSuggest(w http.ResponseWriter, r *http.Request) {
 	go func() {
 		defer wg.Done()
 		rows, err := s.pool.Query(ctx, `
-			SELECT pwsid, name, county
-			FROM water_systems
-			WHERE UPPER(name) LIKE '%' || UPPER($1) || '%'
-			   OR UPPER(city) LIKE '%' || UPPER($1) || '%'
-			   OR UPPER(pwsid) LIKE '%' || UPPER($1) || '%'
+			SELECT ws.pwsid, ws.name, ws.county
+			FROM water_systems ws
+			WHERE UPPER(ws.name) LIKE '%' || UPPER($1) || '%'
+			   OR UPPER(ws.city) LIKE '%' || UPPER($1) || '%'
+			   OR UPPER(ws.pwsid) LIKE '%' || UPPER($1) || '%'
 			ORDER BY
 				CASE
-					WHEN UPPER(name) LIKE UPPER($1) || '%' OR UPPER(city) LIKE UPPER($1) || '%' THEN 0
+					WHEN UPPER(ws.name) LIKE UPPER($1) || '%' OR UPPER(ws.city) LIKE UPPER($1) || '%' THEN 0
 					ELSE 1
 				END,
-				population DESC
+				EXISTS (SELECT 1 FROM service_boundaries sb WHERE sb.pwsid = ws.pwsid) DESC,
+				ws.population DESC
 			LIMIT 5
 		`, q)
 		if err == nil {
@@ -748,6 +759,9 @@ func (s *Server) handleSuggest(w http.ResponseWriter, r *http.Request) {
 	}
 	wg.Wait()
 
+	if len(suggestions) > 0 {
+		suggestions = s.filterCoveredSuggestions(ctx, suggestions)
+	}
 	if suggestions == nil {
 		suggestions = []geocode.Suggestion{}
 	}
@@ -764,6 +778,81 @@ func (s *Server) handleSuggest(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	writeJSON(w, http.StatusOK, resp)
+}
+
+// filterCoveredSuggestions keeps only autocomplete suggestions whose coordinates fall
+// inside (or within 2.5km of) a covered SWRCB service_boundaries polygon — matching the
+// exact coverage rule enforced by lookupByPoint — and annotates each with its primary
+// water system name.
+func (s *Server) filterCoveredSuggestions(ctx context.Context, raw []geocode.Suggestion) []geocode.Suggestion {
+	if len(raw) == 0 {
+		return nil
+	}
+	idxs := make([]int32, 0, len(raw))
+	lons := make([]float64, 0, len(raw))
+	lats := make([]float64, 0, len(raw))
+	for i, sg := range raw {
+		if sg.Lat == 0 && sg.Lon == 0 {
+			continue
+		}
+		idxs = append(idxs, int32(i))
+		lons = append(lons, sg.Lon)
+		lats = append(lats, sg.Lat)
+	}
+	if len(idxs) == 0 {
+		return nil
+	}
+
+	rows, err := s.pool.Query(ctx, `
+		WITH pts AS (
+			SELECT idx, ST_SetSRID(ST_MakePoint(lon, lat), 4326) AS pt
+			FROM UNNEST($1::int[], $2::double precision[], $3::double precision[]) AS t(idx, lon, lat)
+		)
+		SELECT pts.idx, m.water_system_name
+		FROM pts
+		JOIN LATERAL (
+			SELECT sb.water_system_name
+			FROM service_boundaries sb
+			WHERE ST_DWithin(sb.geom, pts.pt, 0.03)
+			  AND (
+				ST_Contains(sb.geom, pts.pt)
+				OR ST_DWithin(sb.geom::geography, pts.pt::geography, 2500)
+			  )
+			ORDER BY
+				CASE WHEN ST_Contains(sb.geom, pts.pt) THEN 0 ELSE 1 END,
+				CASE
+					WHEN LOWER(sb.boundary_type) = 'water service area' THEN 0
+					WHEN LOWER(sb.boundary_type) = 'jurisdictional area' THEN 1
+					ELSE 2
+				END,
+				sb.area_sq_m ASC
+			LIMIT 1
+		) m ON TRUE
+		ORDER BY pts.idx ASC
+	`, idxs, lons, lats)
+	if err != nil {
+		log.Printf("[api/suggest] coverage filter query failed: %v", err)
+		return nil
+	}
+	defer rows.Close()
+
+	out := make([]geocode.Suggestion, 0, 5)
+	for rows.Next() {
+		var idx int32
+		var sysName string
+		if err := rows.Scan(&idx, &sysName); err != nil {
+			continue
+		}
+		if int(idx) >= 0 && int(idx) < len(raw) {
+			sg := raw[idx]
+			sg.SystemName = strings.TrimSpace(sysName)
+			out = append(out, sg)
+			if len(out) >= 5 {
+				break
+			}
+		}
+	}
+	return out
 }
 
 func (s *Server) handleWaterMains(w http.ResponseWriter, r *http.Request) {

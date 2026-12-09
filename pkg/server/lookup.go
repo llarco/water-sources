@@ -99,10 +99,12 @@ func (s *Server) findBoundariesForPoint(ctx context.Context, lat, lon float64) (
 	}
 
 	// Fallback: nearest boundary within 2.5km (helpful for waterfronts / parks / rural edges)
+	// Pre-filter with geometry GiST index (~0.03 deg ≈ 3.3km) before exact geography distance.
 	rows2, err := s.pool.Query(ctx, `
 		SELECT pwsid, water_system_name, boundary_type, verified_status, county, area_sq_m / 1e6
 		FROM service_boundaries
-		WHERE ST_DWithin(geom::geography, ST_SetSRID(ST_MakePoint($1, $2), 4326)::geography, 2500)
+		WHERE ST_DWithin(geom, ST_SetSRID(ST_MakePoint($1, $2), 4326), 0.03)
+		  AND ST_DWithin(geom::geography, ST_SetSRID(ST_MakePoint($1, $2), 4326)::geography, 2500)
 		ORDER BY ST_Distance(geom::geography, ST_SetSRID(ST_MakePoint($1, $2), 4326)::geography) ASC
 		LIMIT 5
 	`, lon, lat)

@@ -322,7 +322,13 @@ export interface OverviewResponse {
 }
 
 export interface SuggestResponse {
-  suggestions: { label: string; lat: number; lon: number; magicKey?: string }[];
+  suggestions: {
+    label: string;
+    lat: number;
+    lon: number;
+    magicKey?: string;
+    systemName?: string;
+  }[];
   systems: { pwsid: string; name: string; county: string }[];
 }
 

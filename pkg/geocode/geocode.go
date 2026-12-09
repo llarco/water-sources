@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -23,31 +24,64 @@ type Result struct {
 
 // Suggestion represents an autocomplete candidate.
 type Suggestion struct {
-	Label    string  `json:"label"`
-	Lat      float64 `json:"lat"`
-	Lon      float64 `json:"lon"`
-	MagicKey string  `json:"magicKey,omitempty"`
+	Label      string  `json:"label"`
+	Lat        float64 `json:"lat"`
+	Lon        float64 `json:"lon"`
+	MagicKey   string  `json:"magicKey,omitempty"`
+	SystemName string  `json:"systemName,omitempty"`
+}
+
+type cachedCoord struct {
+	lat float64
+	lon float64
 }
 
 // Client performs free, keyless geocoding & autocomplete via ArcGIS World Geocoder
 // with US Census Geocoder and OpenStreetMap Nominatim fallbacks.
 type Client struct {
 	http *http.Client
+
+	coordMu    sync.RWMutex
+	coordCache map[string]cachedCoord
 }
 
-// NewClient creates a geocoder client with keep-alive connection pooling.
+// NewClient creates a geocoder client with HTTP/2 keep-alive connection pooling.
 func NewClient() *Client {
 	tr := &http.Transport{
 		MaxIdleConns:        32,
 		MaxIdleConnsPerHost: 16,
 		IdleConnTimeout:     90 * time.Second,
+		ForceAttemptHTTP2:   true,
 	}
 	return &Client{
 		http: &http.Client{
 			Timeout:   8 * time.Second,
 			Transport: tr,
 		},
+		coordCache: make(map[string]cachedCoord, 256),
 	}
+}
+
+func (c *Client) getCachedCoord(label string) (float64, float64, bool) {
+	key := strings.ToLower(strings.TrimSpace(label))
+	c.coordMu.RLock()
+	cc, ok := c.coordCache[key]
+	c.coordMu.RUnlock()
+	return cc.lat, cc.lon, ok
+}
+
+func (c *Client) setCachedCoord(label string, lat, lon float64) {
+	if lat == 0 && lon == 0 {
+		return
+	}
+	key := strings.ToLower(strings.TrimSpace(label))
+	c.coordMu.Lock()
+	if len(c.coordCache) >= 4000 {
+		// Simple bounded reset to avoid unbounded growth.
+		c.coordCache = make(map[string]cachedCoord, 256)
+	}
+	c.coordCache[key] = cachedCoord{lat: lat, lon: lon}
+	c.coordMu.Unlock()
 }
 
 // Geocode resolves a free-text address into WGS84 coordinates.
@@ -307,7 +341,7 @@ func (c *Client) suggestArcGIS(ctx context.Context, query string) ([]Suggestion,
 	params.Set("searchExtent", "-123.6,35.75,-119.4,39.4")
 	params.Set("countryCode", "USA")
 	params.Set("category", "Address,Postal,Populated Place")
-	params.Set("maxSuggestions", "7")
+	params.Set("maxSuggestions", "8")
 	params.Set("f", "json")
 
 	req, err := http.NewRequestWithContext(subCtx, http.MethodGet,
@@ -339,7 +373,13 @@ func (c *Client) suggestArcGIS(ctx context.Context, query string) ([]Suggestion,
 	if err := json.Unmarshal(body, &parsed); err != nil {
 		return nil, err
 	}
-	out := make([]Suggestion, 0, 5)
+
+	type rawCandidate struct {
+		label    string
+		rawText  string
+		magicKey string
+	}
+	cands := make([]rawCandidate, 0, 6)
 	seen := make(map[string]bool, 8)
 	for _, s := range parsed.Suggestions {
 		if s.IsCollection {
@@ -354,12 +394,62 @@ func (c *Client) suggestArcGIS(ctx context.Context, query string) ([]Suggestion,
 			continue
 		}
 		seen[key] = true
-		out = append(out, Suggestion{
-			Label:    label,
-			MagicKey: s.MagicKey,
+		cands = append(cands, rawCandidate{
+			label:    label,
+			rawText:  s.Text,
+			magicKey: s.MagicKey,
 		})
-		if len(out) >= 5 {
+		if len(cands) >= 6 {
 			break
+		}
+	}
+	if len(cands) == 0 {
+		return nil, nil
+	}
+
+	// Resolve real (lat, lon) coordinates in parallel (reusing in-memory coordCache
+	// across consecutive keystrokes) so the server can spatially filter to covered
+	// service boundaries and every suggestion carries exact coordinates.
+	resolveCtx, resolveCancel := context.WithTimeout(ctx, 900*time.Millisecond)
+	defer resolveCancel()
+
+	resolved := make([]Suggestion, len(cands))
+	okFlags := make([]bool, len(cands))
+	var wg sync.WaitGroup
+	for i, cand := range cands {
+		if lat, lon, ok := c.getCachedCoord(cand.label); ok {
+			resolved[i] = Suggestion{
+				Label:    cand.label,
+				Lat:      lat,
+				Lon:      lon,
+				MagicKey: cand.magicKey,
+			}
+			okFlags[i] = true
+			continue
+		}
+		wg.Add(1)
+		go func(idx int, rc rawCandidate) {
+			defer wg.Done()
+			res, err := c.geocodeArcGIS(resolveCtx, rc.rawText, rc.magicKey)
+			if err != nil || res == nil || (res.Lat == 0 && res.Lon == 0) {
+				return
+			}
+			c.setCachedCoord(rc.label, res.Lat, res.Lon)
+			resolved[idx] = Suggestion{
+				Label:    rc.label,
+				Lat:      res.Lat,
+				Lon:      res.Lon,
+				MagicKey: rc.magicKey,
+			}
+			okFlags[idx] = true
+		}(i, cand)
+	}
+	wg.Wait()
+
+	out := make([]Suggestion, 0, len(cands))
+	for i, ok := range okFlags {
+		if ok {
+			out = append(out, resolved[i])
 		}
 	}
 	return out, nil
