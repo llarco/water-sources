@@ -24,6 +24,7 @@ const (
 	soquelCliffDrMainURL      = "https://services5.arcgis.com/MdlO3nlNpTp9mpIP/arcgis/rest/services/CliffDr/FeatureServer/0/query"
 	soquelHuntingtonDrMainURL = "https://services5.arcgis.com/MdlO3nlNpTp9mpIP/arcgis/rest/services/HuntingtonDr/FeatureServer/0/query"
 	soquelStAndrewsMainURL    = "https://services5.arcgis.com/MdlO3nlNpTp9mpIP/arcgis/rest/services/StAndrewsDr/FeatureServer/0/query"
+	solanoTransmissionMainURL = "https://services2.arcgis.com/SCn6czzcqKAFwdGU/arcgis/rest/services/Main_Water_Conveyance/FeatureServer/2/query"
 )
 
 func (r *Runner) ingestNorCalMetroMains(ctx context.Context) int {
@@ -39,6 +40,7 @@ func (r *Runner) ingestNorCalMetroMains(ctx context.Context) int {
 		{"San Joaquin County Water Mains (SWRCB R5 · San Joaquin)", r.ingestSanJoaquinWaterMains},
 		{"Watsonville & Soquel Creek Mains (SWRCB R3 · Santa Cruz)", r.ingestSantaCruzWaterMains},
 		{"City of Hollister Potable Mains (SWRCB R3 · San Benito)", r.ingestHollisterWaterMains},
+		{"Solano County Potable Water Transmission Mains (SWRCB R2 · Solano)", r.ingestSolanoTransmissionMains},
 	}
 	for _, j := range jobs {
 		n, err := j.fn(ctx)
@@ -439,6 +441,89 @@ func (r *Runner) ingestHollisterWaterMains(ctx context.Context) (int, error) {
 				Material:   mat,
 				Purpose:    "City of Hollister potable water distribution main",
 				Source:     "City of Hollister / San Benito County Water GIS",
+				GeomJSON:   string(f.Geometry),
+			})
+		}
+		stored += r.flushWaterMainsBatch(ctx, recs)
+		if len(fc.Features) < pageSize {
+			break
+		}
+		offset += pageSize
+		if offset > 10000 {
+			break
+		}
+	}
+	return stored, nil
+}
+
+func (r *Runner) ingestSolanoTransmissionMains(ctx context.Context) (int, error) {
+	const pageSize = 1000
+	offset := 0
+	stored := 0
+
+	for {
+		params := url.Values{}
+		params.Set("where", "UPPER(wat_catego)='POTABLE'")
+		params.Set("outFields", "objectid,name,pipe_dia,pipe_matrl,pipe_type")
+		params.Set("outSR", "4326")
+		params.Set("geometryPrecision", "5")
+		params.Set("resultOffset", strconv.Itoa(offset))
+		params.Set("resultRecordCount", strconv.Itoa(pageSize))
+		params.Set("f", "geojson")
+
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, solanoTransmissionMainURL+"?"+params.Encode(), nil)
+		if err != nil {
+			return stored, err
+		}
+		req.Header.Set("User-Agent", "water-sources-ingestor/1.0")
+		resp, err := r.client.Do(req)
+		if err != nil {
+			return stored, err
+		}
+		body, err := io.ReadAll(resp.Body)
+		_ = resp.Body.Close()
+		if err != nil {
+			return stored, err
+		}
+		if resp.StatusCode != http.StatusOK {
+			return stored, fmt.Errorf("HTTP %d from Solano Main_Water_Conveyance", resp.StatusCode)
+		}
+		var fc genericGeoJSON
+		if err := json.Unmarshal(body, &fc); err != nil {
+			return stored, err
+		}
+		if len(fc.Features) == 0 {
+			break
+		}
+
+		recs := make([]waterMainRecord, 0, len(fc.Features))
+		for _, f := range fc.Features {
+			if len(f.Geometry) == 0 || string(f.Geometry) == "null" {
+				continue
+			}
+			oid := propInt(f.Properties, "objectid")
+			if oid == 0 {
+				continue
+			}
+			name := envPropStr(f.Properties, "name")
+			if strings.Contains(strings.ToLower(name), "removed") || strings.Contains(strings.ToLower(name), "abandon") {
+				continue
+			}
+			if name == "" {
+				name = "Solano Potable Transmission Main"
+			}
+			diam := propInt(f.Properties, "pipe_dia")
+			mat := expandMaterialCode(envPropStr(f.Properties, "pipe_matrl"))
+			recs = append(recs, waterMainRecord{
+				ID:         fmt.Sprintf("solano-trans-%d", oid),
+				PWSID:      "CA4810007",
+				Street:     name,
+				FromStreet: "Solano County Regional Transmission",
+				Diameter:   diam,
+				IsFeeder:   diam == 0 || diam >= 12,
+				Material:   mat,
+				Purpose:    "Solano County potable water transmission main",
+				Source:     "Solano County DoIT GIS (Main Water Conveyance)",
 				GeomJSON:   string(f.Geometry),
 			})
 		}

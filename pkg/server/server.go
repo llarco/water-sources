@@ -896,6 +896,20 @@ func (s *Server) handleTriggerIngest(w http.ResponseWriter, r *http.Request) {
 		})
 		return
 	}
+	if only == "edt_labs" {
+		res, err := s.ingestor.RunEDTLabsOnly(r.Context())
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		s.InvalidateCaches()
+		go s.WarmCache(context.Background())
+		writeJSON(w, http.StatusOK, map[string]any{
+			"status": "completed",
+			"result": res,
+		})
+		return
+	}
 	if only == "sources" {
 		res, err := s.ingestor.RunSourcesOnly(r.Context())
 		if err != nil {

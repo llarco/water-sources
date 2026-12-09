@@ -172,7 +172,15 @@ func (r *Runner) Run(ctx context.Context, opts Options) error {
 		log.Printf("[ingest] upserted %d bulk SDWIS facilities & %d Lead/Copper lab samples", facCount, lcrCount)
 	}
 
-	// 5b. Seed curated CCR water-quality profiles, water rights, court orders & academic records
+	// 5b. Stream live 2025-2026 CA SWRCB EDT chemical lab results across ALL covered water systems
+	r.setStage("streaming CA SWRCB EDT chemical lab results (Arsenic, Nitrate, Cr-6, TTHMs, Hardness, Fluoride)")
+	if edtCount, err := r.IngestSWRCBEDTLabs(ctx); err != nil {
+		log.Printf("[ingest] WARN: SWRCB EDT lab ingest partial error: %v", err)
+	} else {
+		log.Printf("[ingest] stored %d real SWRCB EDT lab analyte averages across all systems", edtCount)
+	}
+
+	// 5c. Seed curated CCR profiles, water rights, court orders & academic records
 	r.setStage("seeding water rights, court orders, academic studies & CCR lab profiles")
 	legalCount, ccrCount := r.SeedLegalAndQualityCatalog(ctx)
 	log.Printf("[ingest] seeded %d legal/academic records & %d CCR lab analytes", legalCount, ccrCount)
@@ -320,6 +328,29 @@ func (r *Runner) RunReservoirsOnly(ctx context.Context) (int, error) {
 // RunCDECOnly refreshes live CA DWR CDEC reservoir storage and Sierra Nevada snowpack SWE.
 func (r *Runner) RunCDECOnly(ctx context.Context) (int, error) {
 	return r.IngestCDECLive(ctx)
+}
+
+// RunEDTLabsOnly streams California SWRCB EDT lab results (SDWIS5.zip) for ALL covered systems,
+// plus updates Solano County potable transmission mains and catalog features/enrichments.
+func (r *Runner) RunEDTLabsOnly(ctx context.Context) (map[string]any, error) {
+	_, featCount, _ := r.seedCatalog(ctx)
+	_ = r.applySystemEnrichments(ctx)
+	legalCount, ccrCount := r.SeedLegalAndQualityCatalog(ctx)
+	edtCount, err := r.IngestSWRCBEDTLabs(ctx)
+	if err != nil {
+		return nil, err
+	}
+	solanoMains, errM := r.ingestSolanoTransmissionMains(ctx)
+	if errM != nil {
+		log.Printf("[ingest/edt] WARN: Solano transmission mains: %v", errM)
+	}
+	return map[string]any{
+		"catalogFeatures": featCount,
+		"legalRecords":    legalCount,
+		"ccrLabSamples":   ccrCount,
+		"swrcbEdtLabs":    edtCount,
+		"solanoMains":     solanoMains,
+	}, nil
 }
 
 // RunSourcesOnly refreshes SWRCB GAMA/DDW public supply wells, eWRIMS surface water intakes,

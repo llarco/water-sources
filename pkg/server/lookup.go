@@ -602,37 +602,46 @@ func (s *Server) loadSystemDetail(ctx context.Context, pwsid string, depth int) 
 		sys.SWRCBRegionName = reg.DisplayName
 	}
 
-	// Measured tap water quality lab results (EPA LCR Lead/Copper + CCR regulated analytes vs CA MCL & OEHHA PHG)
+	// Measured tap water quality lab results: deduplicate by analyte_code preferring
+	// real CA SWRCB EDT lab results (edt:) and EPA LCR samples (lcr:) over curated CCR fallbacks (ccr:).
 	sys.QualitySamples = []WaterQualitySample{}
 	qRows, err := s.pool.Query(ctx, `
-		SELECT analyte_code, analyte_name, result_value, result_text, unit,
+		SELECT DISTINCT ON (analyte_code)
+			analyte_code, analyte_name, result_value, result_text, unit,
 			mcl_value, phg_value, exceeds_mcl, exceeds_phg, sample_date, source
 		FROM water_quality_samples
 		WHERE pwsid = $1
 		ORDER BY
-			CASE analyte_code
-				WHEN 'DISINFECTANT' THEN 0
-				WHEN 'HARDNESS' THEN 1
-				WHEN 'PB90' THEN 2
-				WHEN 'CU90' THEN 3
-				WHEN 'ARSENIC' THEN 4
-				WHEN 'NITRATE' THEN 5
-				WHEN 'CR6' THEN 6
-				WHEN 'TTHM' THEN 7
-				WHEN 'HAA5' THEN 8
-				WHEN 'FLUORIDE' THEN 9
-				ELSE 10
-			END, analyte_name
+			analyte_code,
+			CASE
+				WHEN sample_key LIKE 'lcr:%' THEN 0
+				WHEN sample_key LIKE 'edt:%' THEN 1
+				ELSE 2
+			END
 	`, pwsid)
 	if err == nil {
+		byCode := map[string]WaterQualitySample{}
 		for qRows.Next() {
 			var qs WaterQualitySample
 			if qRows.Scan(&qs.AnalyteCode, &qs.AnalyteName, &qs.ResultValue, &qs.ResultText, &qs.Unit,
 				&qs.MCLValue, &qs.PHGValue, &qs.ExceedsMCL, &qs.ExceedsPHG, &qs.SampleDate, &qs.Source) == nil {
-				sys.QualitySamples = append(sys.QualitySamples, qs)
+				byCode[qs.AnalyteCode] = qs
 			}
 		}
 		qRows.Close()
+		order := []string{"DISINFECTANT", "HARDNESS", "PB90", "CU90", "ARSENIC", "NITRATE", "CR6", "TCP123", "TTHM", "HAA5", "FLUORIDE", "URANIUM", "PERCHLORATE", "MANGANESE", "IRON", "TDS"}
+		seen := map[string]bool{}
+		for _, code := range order {
+			if qs, ok := byCode[code]; ok {
+				sys.QualitySamples = append(sys.QualitySamples, qs)
+				seen[code] = true
+			}
+		}
+		for code, qs := range byCode {
+			if !seen[code] {
+				sys.QualitySamples = append(sys.QualitySamples, qs)
+			}
+		}
 	}
 
 	// Treatments grouped by facility_id
