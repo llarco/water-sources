@@ -65,7 +65,7 @@ func (r *Runner) ingestDSODReservoirs(ctx context.Context) (int, error) {
 	for {
 		params := url.Values{}
 		params.Set("where", "1=1")
-		params.Set("geometry", "-123.55,35.75,-119.85,39.35")
+		params.Set("geometry", catalog.CoveredBBoxEnvelope)
 		params.Set("geometryType", "esriGeometryEnvelope")
 		params.Set("inSR", "4326")
 		params.Set("spatialRel", "esriSpatialRelIntersects")

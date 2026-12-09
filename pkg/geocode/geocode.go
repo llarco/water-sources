@@ -11,6 +11,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/llarco/water-sources/pkg/catalog"
 )
 
 // Result represents a geocoded street address or place in California.
@@ -129,7 +131,7 @@ func (c *Client) geocodeArcGIS(ctx context.Context, address, magicKey string) (*
 	if magicKey != "" {
 		params.Set("magicKey", magicKey)
 	} else {
-		params.Set("searchExtent", "-123.6,35.75,-119.4,39.4")
+		params.Set("searchExtent", catalog.CoveredBBoxEnvelope)
 	}
 	params.Set("countryCode", "USA")
 	params.Set("maxLocations", "1")
@@ -341,7 +343,7 @@ func (c *Client) suggestArcGIS(ctx context.Context, query string) ([]Suggestion,
 
 	params := url.Values{}
 	params.Set("text", query)
-	params.Set("searchExtent", "-123.6,35.75,-119.4,39.4")
+	params.Set("searchExtent", catalog.CoveredBBoxEnvelope)
 	params.Set("countryCode", "USA")
 	params.Set("category", "Address,Postal,Populated Place")
 	params.Set("maxSuggestions", "8")
@@ -477,7 +479,7 @@ func (c *Client) suggestNominatim(ctx context.Context, query string) ([]Suggesti
 	params.Set("format", "json")
 	params.Set("limit", "5")
 	params.Set("countrycodes", "us")
-	params.Set("viewbox", "-123.6,39.4,-119.4,35.75")
+	params.Set("viewbox", catalog.CoveredNominatimViewbox)
 	params.Set("bounded", "1")
 
 	req, err := http.NewRequestWithContext(subCtx, http.MethodGet,

@@ -7,8 +7,8 @@ import (
 
 func TestParseCounties(t *testing.T) {
 	def := ParseCounties("")
-	if len(def) != 18 {
-		t.Fatalf("expected 18 default Northern CA counties, got %d", len(def))
+	if len(def) != 43 {
+		t.Fatalf("expected 43 default SWRCB Regions 2/3/5 counties, got %d", len(def))
 	}
 	all := ParseCounties("ALL")
 	if all != nil {

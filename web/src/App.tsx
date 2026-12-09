@@ -36,7 +36,7 @@ import type {
 } from "./types/water";
 
 function isInCoveredRegion(lat: number, lon: number): boolean {
-  return lat >= 35.75 && lat <= 39.4 && lon >= -123.6 && lon <= -119.85;
+  return lat >= 34.35 && lat <= 42.02 && lon >= -123.7 && lon <= -117.6;
 }
 
 export const App: React.FC = () => {
@@ -196,7 +196,7 @@ export const App: React.FC = () => {
             runSearchCoords(lat, lon);
           } else if (interactive) {
             setError(
-              "Detected your location outside the 18 covered Northern & Central CA counties. Try entering a Bay Area, Sacramento, Stockton, or Monterey address below.",
+              "Detected your location outside our 43 covered counties (SWRCB Regions 2, 3 & 5). Try entering a Bay Area, Central Coast, or Central Valley address below.",
             );
           }
         },
@@ -260,6 +260,8 @@ export const App: React.FC = () => {
 
   const regions: RegionSummary[] = overview?.regions ?? status?.regions ?? [];
   const activeRegionObj = regions.find((r) => r.code === activeRegion) ?? null;
+  const totalCoveredCounties =
+    regions.reduce((sum, r) => sum + (r.counties?.length ?? 0), 0) || 43;
 
   const handleSelectRegion = useCallback((reg: RegionSummary | null) => {
     setLookup(null);
@@ -468,9 +470,10 @@ export const App: React.FC = () => {
                     Where does your tap water come from?
                   </h2>
                   <p className="mt-1.5 text-xs leading-relaxed text-slate-300">
-                    Enter any address across 18 Northern &amp; Central California counties (SF Bay
-                    Area, Sacramento, Stockton &amp; San Joaquin, Santa Cruz &amp; Monterey Bay),
-                    share your location, or click a service area on the map.
+                    Enter any address across {totalCoveredCounties} California counties covering 100%
+                    of SWRCB Regions 2 (SF Bay Area), 3 (Central Coast: Santa Cruz to Santa Barbara),
+                    and 5 (Central Valley: Redding to Bakersfield), share your location, or click a
+                    service area on the map.
                   </p>
                   <div className="mt-3 grid grid-cols-2 gap-2 text-[11px]">
                     <div className="rounded-xl bg-slate-950/60 p-2.5">
@@ -513,7 +516,7 @@ export const App: React.FC = () => {
                           onClick={() => handleSelectRegion(null)}
                           className="text-[10px] font-semibold text-sky-400 hover:text-sky-300"
                         >
-                          All 18 Counties
+                          All {totalCoveredCounties} Counties
                         </button>
                       )}
                     </div>
@@ -631,7 +634,7 @@ export const App: React.FC = () => {
                 className={`h-2 w-2 rounded-full ${status?.ok ? "bg-emerald-400" : "bg-amber-400"}`}
               />
               {status?.counts.serviceBoundaries
-                ? `PostGIS · ${status.counts.serviceBoundaries.toLocaleString()} boundaries (18 counties)`
+                ? `PostGIS · ${status.counts.serviceBoundaries.toLocaleString()} boundaries (${totalCoveredCounties} counties)`
                 : "PostGIS connected"}
             </span>
             {lookup && (
@@ -719,7 +722,7 @@ export const App: React.FC = () => {
                         : "border-slate-700/80 bg-slate-900/80 text-slate-400"
                     }`}
                   >
-                    All CA (18)
+                    All CA ({totalCoveredCounties})
                   </button>
                   {regions.length > 0 ? (
                     regions.map((r) => (

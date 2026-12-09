@@ -9,8 +9,8 @@ port: 8080
 # Kubernetes Secret containing PostgreSQL connection credentials
 dbSecretName: "water-sources-db"
 
-# Comma-separated California counties to ingest (or "ALL" for statewide)
-ingestCounties: "SAN FRANCISCO,SAN MATEO,SANTA CLARA,ALAMEDA,CONTRA COSTA,MARIN,SONOMA,NAPA,SOLANO,SACRAMENTO,YOLO,PLACER,EL DORADO,SAN JOAQUIN,STANISLAUS,SANTA CRUZ,MONTEREY,SAN BENITO"
+# Comma-separated California counties to ingest (empty = all 43 counties in SWRCB Regions 2, 3 & 5; "ALL" = statewide)
+ingestCounties: ""
 
 # Automatically run initial data ingest on startup if the database has no water systems yet
 autoIngestOnEmpty: "true"
@@ -23,7 +23,7 @@ ingestCron:
 resources:
   requests:
     cpu: 50m
-    memory: 128Mi
+    memory: 192Mi
   limits:
     cpu: 500m
-    memory: 512Mi
+    memory: 768Mi

@@ -30,16 +30,24 @@ const PRESETS = [
     address: "1315 10th St, Sacramento, CA 95814",
   },
   {
-    label: "Stockton",
-    address: "425 N El Dorado St, Stockton, CA 95202",
+    label: "Fresno",
+    address: "2600 Fresno St, Fresno, CA 93721",
   },
   {
-    label: "Santa Cruz",
-    address: "809 Center St, Santa Cruz, CA 95060",
+    label: "Bakersfield",
+    address: "1600 Truxtun Ave, Bakersfield, CA 93301",
+  },
+  {
+    label: "Santa Barbara",
+    address: "735 Anacapa St, Santa Barbara, CA 93101",
   },
   {
     label: "Monterey",
     address: "580 Pacific St, Monterey, CA 93940",
+  },
+  {
+    label: "Redding",
+    address: "777 Cypress Ave, Redding, CA 96001",
   },
 ];
 
@@ -197,7 +205,7 @@ export const SearchBar: React.FC<SearchBarProps> = ({
       >
         {suggest.suggestions.length === 0 && suggest.systems.length === 0 ? (
           <div className="px-3 py-2.5 text-xs text-slate-400">
-            No covered Northern CA addresses or water systems match{" "}
+            No covered CA addresses or water systems match{" "}
             <span className="font-medium text-slate-200">&ldquo;{value.trim()}&rdquo;</span>.
           </div>
         ) : (
@@ -286,7 +294,7 @@ export const SearchBar: React.FC<SearchBarProps> = ({
                   setOpen(true);
                 }
               }}
-              placeholder="Enter Northern CA address..."
+              placeholder="Enter CA address or water system..."
               className="w-full touch-manipulation rounded-xl border border-slate-700/80 bg-slate-900/90 py-2.5 pl-9 pr-20 text-base sm:text-sm text-slate-100 placeholder-slate-400 shadow-inner outline-none transition focus:border-sky-400/80 focus:ring-2 focus:ring-sky-500/20 [&::-webkit-search-cancel-button]:hidden"
             />
             {value && !loading && (

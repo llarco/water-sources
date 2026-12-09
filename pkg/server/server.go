@@ -480,7 +480,7 @@ func (s *Server) buildOverviewResponse(ctx context.Context) OverviewResponse {
 			WHERE LOWER(sb.boundary_type) = 'water service area'
 			  AND (ws.population >= 3000 OR sb.pwsid IN ('CA3810700', 'CA3810702', 'CA0110016'))
 			ORDER BY ws.population DESC
-			LIMIT 180
+			LIMIT 320
 		`)
 		if err == nil {
 			for bRows.Next() {

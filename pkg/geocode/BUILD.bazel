@@ -5,6 +5,7 @@ go_library(
     srcs = ["geocode.go"],
     importpath = "github.com/llarco/water-sources/pkg/geocode",
     visibility = ["//visibility:public"],
+    deps = ["//pkg/catalog"],
 )
 
 go_test(

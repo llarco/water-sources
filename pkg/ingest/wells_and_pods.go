@@ -356,7 +356,7 @@ func (r *Runner) IngestEWRIMSSurfaceIntakes(ctx context.Context) (int, error) {
 
 		lat := parseFloatLoose(get(row, "LATITUDE"))
 		lon := parseFloatLoose(get(row, "LONGITUDE"))
-		if lat < 35.75 || lat > 39.45 || lon < -123.65 || lon > -119.5 {
+		if lat < catalog.CoveredMinLat || lat > catalog.CoveredMaxLat || lon < catalog.CoveredMinLon || lon > catalog.CoveredMaxLon {
 			continue
 		}
 

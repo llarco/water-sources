@@ -1125,8 +1125,8 @@ export const WaterMap: React.FC<WaterMapProps> = ({
     const map = new maplibregl.Map({
       container: containerRef.current,
       style: buildBasemapStyle(basemap),
-      center: isDesktop ? [-121.35, 37.68] : [-121.65, 37.68],
-      zoom: isDesktop ? 6.9 : 6.4,
+      center: isDesktop ? [-120.75, 37.85] : [-120.95, 37.85],
+      zoom: isDesktop ? 5.9 : 5.4,
       minZoom: 5,
       maxZoom: 19,
       attributionControl: { compact: true },
@@ -1204,8 +1204,8 @@ export const WaterMap: React.FC<WaterMapProps> = ({
     if (!map || resetViewSeq === 0) return;
     const isDesktop = window.innerWidth >= 1024;
     map.flyTo({
-      center: isDesktop ? [-121.35, 37.68] : [-121.65, 37.68],
-      zoom: isDesktop ? 6.9 : 6.4,
+      center: isDesktop ? [-120.75, 37.85] : [-120.95, 37.85],
+      zoom: isDesktop ? 5.9 : 5.4,
       padding: { top: 0, bottom: 0, left: 0, right: 0 },
       duration: 900,
     });

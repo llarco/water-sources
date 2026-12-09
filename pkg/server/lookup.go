@@ -20,7 +20,7 @@ func (s *Server) lookupByPoint(ctx context.Context, q QueryLocation) (*LookupRes
 		return nil, err
 	}
 	if len(matches) == 0 {
-		return nil, fmt.Errorf("no covered water system boundary found near (%.5f, %.5f) — try an address in SWRCB Regions 2, 3 (Monterey Bay), or 5 (Sacramento & San Joaquin / Stockton)", q.Lat, q.Lon)
+		return nil, fmt.Errorf("no covered water system boundary found near (%.5f, %.5f) — try an address in SWRCB Regions 2 (SF Bay), 3 (Central Coast), or 5 (Central Valley)", q.Lat, q.Lon)
 	}
 	q.MatchType = matchType
 	return s.buildLookupResponse(ctx, q, matches[0].PWSID, matches)

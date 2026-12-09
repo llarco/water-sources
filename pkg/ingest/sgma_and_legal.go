@@ -37,6 +37,20 @@ var sgmaOverrides = map[string]sgmaBasinMeta{
 	"2-035":    {Priority: "Very Low", LegalNotes: "Westside Basin (SFPUC & Daly City/San Bruno); Regional Groundwater Storage & Recovery conjunctive-use project."},
 	"2-002.01": {Priority: "High", LegalNotes: "Napa Valley Subbasin (SGMA High Priority); active Napa County Groundwater Sustainability Plan."},
 	"1-055.01": {Priority: "Medium", LegalNotes: "Santa Rosa Plain Subbasin (Sonoma Water / Santa Rosa); SGMA GSP."},
+	"5-021.66": {Priority: "Medium", LegalNotes: "Solano Subbasin (Rio Vista, Vacaville, Dixon); managed under Solano Subbasin GSP (2022)."},
+	"5-021.57": {Priority: "High", LegalNotes: "Vina Subbasin (Chico / Butte County); SGMA High Priority basin managed by Vina GSA."},
+	"5-022.04": {Priority: "High", Overdrafted: true, LegalNotes: "SGMA Critically Overdrafted (Merced Subbasin); Merced & MID recharge and groundwater allocation program."},
+	"5-022.05": {Priority: "High", Overdrafted: true, LegalNotes: "SGMA Critically Overdrafted (Chowchilla Subbasin); Madera Canal recharge & GSP pumping reductions."},
+	"5-022.06": {Priority: "High", Overdrafted: true, LegalNotes: "SGMA Critically Overdrafted (Madera Subbasin); City of Madera & MID recharge projects."},
+	"5-022.08": {Priority: "High", Overdrafted: true, LegalNotes: "SGMA Critically Overdrafted (Kings Subbasin); Fresno & Clovis Recharge Fresno surface-water offset program."},
+	"5-022.11": {Priority: "High", Overdrafted: true, LegalNotes: "SGMA Critically Overdrafted (Kaweah Subbasin); Visalia & Tulare Kaweah River / Friant-Kern recharge."},
+	"5-022.12": {Priority: "High", Overdrafted: true, LegalNotes: "SGMA Critically Overdrafted (Tulare Lake Subbasin); Hanford / Kings County subject to SWRCB SGMA probation."},
+	"5-022.13": {Priority: "High", Overdrafted: true, LegalNotes: "SGMA Critically Overdrafted (Tule Subbasin); Porterville & Tule River recharge / SWRCB probationary basin."},
+	"5-022.14": {Priority: "High", Overdrafted: true, LegalNotes: "SGMA Critically Overdrafted (Kern County Subbasin); Bakersfield 2,800-acre recharge & Kern Water Bank."},
+	"3-004.06": {Priority: "High", Overdrafted: true, LegalNotes: "SGMA Critically Overdrafted (Paso Robles Area Subbasin); offset by 45-mile Nacimiento Water Project pipeline."},
+	"3-012":    {Priority: "Very Low", Adjudicated: true, LegalNotes: "Court-adjudicated Santa Maria River Valley Groundwater Basin (2008 Judgment); supplemented by SWP Coastal Branch."},
+	"3-013":    {Priority: "High", Overdrafted: true, LegalNotes: "SGMA Critically Overdrafted (Cuyama Valley Basin); active pumping allocation under Cuyama Basin GSA."},
+	"3-016":    {Priority: "Very Low", Adjudicated: true, LegalNotes: "Court-adjudicated Goleta Groundwater Basin (Wright Judgment); managed conjunctively with Lake Cachuma & SWP."},
 }
 
 // IngestSGMABasins fetches CA DWR Bulletin 118 groundwater basin polygons intersecting
@@ -79,7 +93,7 @@ func (r *Runner) IngestSGMABasins(ctx context.Context) (int, error) {
 			meta.Priority = "Low"
 		}
 
-		// Filter spatially to our covered 18-county Northern & Central CA envelope.
+		// Filter spatially to our covered 43-county SWRCB Regions 2, 3 & 5 envelope.
 		tag, err := r.pool.Exec(ctx, `
 			WITH g AS (
 				SELECT ST_Multi(ST_MakeValid(ST_SetSRID(ST_GeomFromGeoJSON($8), 4326))) AS geom
@@ -90,7 +104,7 @@ func (r *Runner) IngestSGMABasins(ctx context.Context) (int, error) {
 			)
 			SELECT $1, $2, $3, $4, $5, $6, $7, $9, geom
 			FROM g
-			WHERE geom && ST_MakeEnvelope(-123.6, 35.75, -119.8, 39.4, 4326)
+			WHERE geom && ST_MakeEnvelope($10, $11, $12, $13, 4326)
 			ON CONFLICT (basin_subbasin_number) DO UPDATE SET
 				basin_name = EXCLUDED.basin_name,
 				subbasin_name = EXCLUDED.subbasin_name,
@@ -100,7 +114,8 @@ func (r *Runner) IngestSGMABasins(ctx context.Context) (int, error) {
 				is_adjudicated = EXCLUDED.is_adjudicated,
 				legal_notes = EXCLUDED.legal_notes,
 				geom = EXCLUDED.geom
-		`, num, name, sub, region, meta.Priority, meta.Overdrafted, meta.Adjudicated, string(f.Geometry), meta.LegalNotes)
+		`, num, name, sub, region, meta.Priority, meta.Overdrafted, meta.Adjudicated, string(f.Geometry), meta.LegalNotes,
+			catalog.CoveredMinLon, catalog.CoveredMinLat, catalog.CoveredMaxLon, catalog.CoveredMaxLat)
 		if err == nil && tag.RowsAffected() > 0 {
 			count++
 		}

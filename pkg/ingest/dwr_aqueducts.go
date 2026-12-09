@@ -92,6 +92,8 @@ func (r *Runner) ingestDWRLocalCanals(ctx context.Context) (int, error) {
 	folsomSouthGeoms := []string{}
 	freeportGeoms := []string{}
 	modestoMainGeoms := []string{}
+	crossValleyGeoms := []string{}
+	tehamaColusaGeoms := []string{}
 
 	for _, f := range fc.Features {
 		if len(f.Geometry) == 0 || string(f.Geometry) == "null" {
@@ -112,6 +114,10 @@ func (r *Runner) ingestDWRLocalCanals(ctx context.Context) (int, error) {
 			freeportGeoms = append(freeportGeoms, string(f.Geometry))
 		case strings.Contains(name, "MODESTO MAIN CANAL"):
 			modestoMainGeoms = append(modestoMainGeoms, string(f.Geometry))
+		case strings.Contains(name, "CROSS VALLEY CANAL"):
+			crossValleyGeoms = append(crossValleyGeoms, string(f.Geometry))
+		case strings.Contains(name, "TEHAMA-COLUSA CANAL"):
+			tehamaColusaGeoms = append(tehamaColusaGeoms, string(f.Geometry))
 		}
 	}
 
@@ -281,6 +287,30 @@ func (r *Runner) ingestDWRLocalCanals(ctx context.Context) (int, error) {
 		}
 	}
 
+	// 7. Cross Valley Canal (SOLID DWR surveyed — California Aqueduct west -> Bakersfield east)
+	if len(crossValleyGeoms) > 0 {
+		if err := r.replaceAqueductWithGeoJSONs(ctx, "cross-valley-canal", crossValleyGeoms,
+			"California DWR GIS (i12 Canals & Aqueducts — Surveyed Centerline)", "surveyed",
+			-119.3550, 35.2980, -119.0150, 35.3980,
+		); err != nil {
+			log.Printf("[ingest/dwr] WARN cross-valley-canal: %v", err)
+		} else {
+			upgraded++
+		}
+	}
+
+	// 8. Tehama-Colusa Canal (SOLID DWR surveyed — Red Bluff north -> Colusa/Yolo south)
+	if len(tehamaColusaGeoms) > 0 {
+		if err := r.replaceAqueductWithGeoJSONs(ctx, "tehama-colusa-canal", tehamaColusaGeoms,
+			"California DWR GIS (i12 Canals & Aqueducts — Surveyed Centerline)", "surveyed",
+			-122.2030, 40.1550, -122.0600, 38.8900,
+		); err != nil {
+			log.Printf("[ingest/dwr] WARN tehama-colusa-canal: %v", err)
+		} else {
+			upgraded++
+		}
+	}
+
 	return upgraded, nil
 }
 
@@ -292,6 +322,7 @@ func (r *Runner) ingestDWRSWPCenterline(ctx context.Context) (int, error) {
 
 	southBay := []string{}
 	northBay := []string{}
+	coastalBranch := []string{}
 	caAqNorth := []string{}
 
 	for _, f := range fc.Features {
@@ -304,6 +335,8 @@ func (r *Runner) ingestDWRSWPCenterline(ctx context.Context) (int, error) {
 			southBay = append(southBay, string(f.Geometry))
 		case strings.Contains(conv, "NORTH BAY"):
 			northBay = append(northBay, string(f.Geometry))
+		case strings.Contains(conv, "COASTAL BRANCH"):
+			coastalBranch = append(coastalBranch, string(f.Geometry))
 		case strings.Contains(conv, "CALIFORNIA AQUEDUCT"):
 			caAqNorth = append(caAqNorth, string(f.Geometry))
 		}
@@ -372,6 +405,61 @@ func (r *Runner) ingestDWRSWPCenterline(ctx context.Context) (int, error) {
 		`, "california-aqueduct-north", caAqNorth, "California DWR Geodetic Centerline (i17 State Water Project)", dx, dy)
 		if err != nil {
 			log.Printf("[ingest/dwr] WARN california-aqueduct-north: %v", err)
+		} else {
+			upgraded++
+		}
+
+		// Also upgrade the San Luis -> Kern County mainstem reach of the California Aqueduct
+		dxSJ := -119.0500 - (-121.0280)
+		dySJ := 34.9500 - 37.0680
+		_, errSJ := r.pool.Exec(ctx, `
+			WITH raw AS (
+				SELECT ST_Force2D(ST_SetSRID(ST_GeomFromGeoJSON(g), 4326)) AS geom
+				FROM unnest($2::text[]) AS g
+			),
+			clipped AS (
+				SELECT ST_Intersection(geom, ST_MakeEnvelope(-121.2, 34.90, -118.8, 37.05, 4326)) AS geom
+				FROM raw
+				WHERE ST_Intersects(geom, ST_MakeEnvelope(-121.2, 34.90, -118.8, 37.05, 4326))
+			),
+			merged AS (
+				SELECT ST_Multi(ST_CollectionExtract(ST_LineMerge(ST_Collect(geom)), 2)) AS geom
+				FROM clipped
+				WHERE NOT ST_IsEmpty(geom)
+			),
+			oriented AS (
+				SELECT ST_Multi(ST_Collect(
+					CASE
+						WHEN ((ST_X(ST_EndPoint(d.geom)) - ST_X(ST_StartPoint(d.geom))) * $4::double precision
+							+ (ST_Y(ST_EndPoint(d.geom)) - ST_Y(ST_StartPoint(d.geom))) * $5::double precision) < 0
+						THEN ST_Reverse(d.geom)
+						ELSE d.geom
+					END
+				)) AS geom
+				FROM merged, LATERAL ST_Dump(merged.geom) AS d
+			)
+			UPDATE aqueducts
+			SET geom = ST_Multi(ST_SimplifyPreserveTopology(oriented.geom, 0.00012)),
+				data_source = $3,
+				accuracy = 'surveyed'
+			FROM oriented
+			WHERE aqueducts.slug = $1
+			  AND oriented.geom IS NOT NULL
+			  AND NOT ST_IsEmpty(oriented.geom)
+		`, "california-aqueduct-san-joaquin", caAqNorth, "California DWR Geodetic Centerline (i17 State Water Project)", dxSJ, dySJ)
+		if errSJ != nil {
+			log.Printf("[ingest/dwr] WARN california-aqueduct-san-joaquin: %v", errSJ)
+		} else {
+			upgraded++
+		}
+	}
+	if len(coastalBranch) > 0 {
+		// Flows northeast -> southwest from Devil's Den (-119.92, 35.80) to Lake Cachuma (-119.98, 34.58)
+		if err := r.replaceAqueductWithGeoJSONs(ctx, "swp-coastal-branch", coastalBranch,
+			"California DWR Geodetic Centerline (i17 State Water Project)", "surveyed",
+			-119.9200, 35.8000, -120.4350, 34.9530,
+		); err != nil {
+			log.Printf("[ingest/dwr] WARN swp-coastal-branch: %v", err)
 		} else {
 			upgraded++
 		}

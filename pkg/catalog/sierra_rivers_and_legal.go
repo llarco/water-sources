@@ -348,7 +348,7 @@ var LegalWaterRecords = []LegalWaterRecordDef{
 		Summary:      "Landmark enforcement order finding California American Water lacked legal water rights for ~70% of its Carmel River pumping, mandating steep cutbacks to protect steelhead trout and driving Pure Water Monterey recycled-water purification.",
 		URL:          "https://www.waterboards.ca.gov/waterrights/water_issues/projects/california_american_water_company/",
 		SystemPWSIDs: []string{"CA2710004", "CA2710017"},
-		RegionCodes:  []string{"R3N"},
+		RegionCodes:  []string{"R3"},
 	},
 	{
 		RecordKey:    "legal:seaside-basin-adjudication",
@@ -360,7 +360,7 @@ var LegalWaterRecords = []LegalWaterRecordDef{
 		Summary:      "Court-adjudicated coastal groundwater basin allocating fixed pumping rights across Monterey Peninsula cities and Cal Am, overseen by a court-appointed Watermaster to stop seawater intrusion and store Pure Water Monterey purified water.",
 		URL:          "https://www.seasidebasinwatermaster.org/",
 		SystemPWSIDs: []string{"CA2710004", "CA2710017"},
-		RegionCodes:  []string{"R3N"},
+		RegionCodes:  []string{"R3"},
 	},
 	{
 		RecordKey:    "legal:esj-sgma-overdraft",
@@ -396,7 +396,7 @@ var LegalWaterRecords = []LegalWaterRecordDef{
 		Summary:      "Updated Santa Cruz's water rights to enable regional conjunctive transfers with Soquel Creek WD and Scotts Valley WD while protecting coho salmon and steelhead minimum flows on the San Lorenzo River.",
 		URL:          "https://www.cityofsantacruz.com/government/city-departments/water/water-rights",
 		SystemPWSIDs: []string{"CA4410010", "CA4410017"},
-		RegionCodes:  []string{"R3N"},
+		RegionCodes:  []string{"R3"},
 	},
 	{
 		RecordKey:    "legal:superfund-rods-military",
@@ -408,7 +408,7 @@ var LegalWaterRecords = []LegalWaterRecordDef{
 		Summary:      "Legally binding federal cleanup remedies (pump-and-treat groundwater containment, soil-vapor extraction, land-use covenants) preventing industrial TCE/PCE/PFAS plumes from reaching municipal drinking-water supplies.",
 		URL:          "https://www.epa.gov/superfund/search-superfund-sites-where-you-live",
 		SystemPWSIDs: []string{"CA3810700", "CA3810011", "CA0110005", "CA2710004", "CA2710017", "CA3410020", "CA3410029"},
-		RegionCodes:  []string{"R2", "R5S", "R3N"},
+		RegionCodes:  []string{"R2", "R5S", "R3"},
 	},
 	{
 		RecordKey:    "academic:ucdavis-cws-drought",
@@ -419,7 +419,7 @@ var LegalWaterRecords = []LegalWaterRecordDef{
 		Citation:     "Lund, Medellín-Azuara, Mount et al. (UC Davis CWS)",
 		Summary:      "Peer-reviewed hydrology and economics research analyzing Sierra snowpack loss under warming, Bay-Delta conveyance reliability, and groundwater recharge tradeoffs across Northern & Central California.",
 		URL:          "https://watershed.ucdavis.edu/",
-		RegionCodes:  []string{"R2", "R5S", "R5SJ", "R3N"},
+		RegionCodes:  []string{"R2", "R5S", "R5SJ", "R5F", "R3"},
 	},
 	{
 		RecordKey:    "academic:ucla-luskin-hr2w",
@@ -430,7 +430,7 @@ var LegalWaterRecords = []LegalWaterRecordDef{
 		Citation:     "Pierce, Gmoser-Daskalakis et al. · AB 685 / SAFER Needs Assessment",
 		Summary:      "Academic framework underlying California's SAFER affordability and consolidation risk metrics — quantifying household water-bill burden, arsenic/nitrate/1,2,3-TCP disparities in disadvantaged communities, and regional consolidation solutions.",
 		URL:          "https://innovation.luskin.ucla.edu/water/",
-		RegionCodes:  []string{"R2", "R5S", "R5SJ", "R3N"},
+		RegionCodes:  []string{"R2", "R5S", "R5SJ", "R5F", "R3"},
 	},
 	{
 		RecordKey:    "academic:pfas-dbp-ca-studies",
@@ -441,7 +441,7 @@ var LegalWaterRecords = []LegalWaterRecordDef{
 		Citation:     "Hu et al. (ES&T Letters); Smalling et al. (USGS 2023 Environment International)",
 		Summary:      "National & California tap-water studies showing how surface-water systems treated with chloramines lower TTHMs while urban/military/airport-adjacent groundwater basins carry elevated PFAS risk, driving EPA's 2024 4 ppt PFOA/PFOS MCLs.",
 		URL:          "https://www.usgs.gov/news/national-news-release/tap-water-study-detects-pfas-forever-chemicals-across-us",
-		RegionCodes:  []string{"R2", "R5S", "R5SJ", "R3N"},
+		RegionCodes:  []string{"R2", "R5S", "R5SJ", "R5F", "R3"},
 	},
 }
 

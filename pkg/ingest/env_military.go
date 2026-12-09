@@ -11,6 +11,8 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+
+	"github.com/llarco/water-sources/pkg/catalog"
 )
 
 const (
@@ -197,9 +199,9 @@ func (r *Runner) upsertEnvSite(ctx context.Context,
 	return err
 }
 
-const coveredCountiesSQL = "('SAN FRANCISCO','SAN MATEO','SANTA CLARA','ALAMEDA','CONTRA COSTA','MARIN','SONOMA','NAPA','SOLANO','SACRAMENTO','YOLO','PLACER','EL DORADO','SAN JOAQUIN','STANISLAUS','SANTA CRUZ','MONTEREY','SAN BENITO')"
+var coveredCountiesSQL = catalog.CoveredCountiesSQL
 
-const coveredBBoxEnvelope = "-123.55,35.75,-119.85,39.35"
+var coveredBBoxEnvelope = catalog.CoveredBBoxEnvelope
 
 func (r *Runner) ingestEPANPLSuperfund(ctx context.Context) (int, error) {
 	params := url.Values{}

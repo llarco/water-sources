@@ -4,6 +4,7 @@ go_library(
     name = "catalog",
     srcs = [
         "bay_area_infra.go",
+        "central_valley_and_coast.go",
         "norcal_metros.go",
         "regions.go",
         "sierra_rivers_and_legal.go",
