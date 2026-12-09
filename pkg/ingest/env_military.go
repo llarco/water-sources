@@ -197,9 +197,13 @@ func (r *Runner) upsertEnvSite(ctx context.Context,
 	return err
 }
 
+const coveredCountiesSQL = "('SAN FRANCISCO','SAN MATEO','SANTA CLARA','ALAMEDA','CONTRA COSTA','MARIN','SONOMA','NAPA','SOLANO','SACRAMENTO','YOLO','PLACER','EL DORADO','SAN JOAQUIN','STANISLAUS','SANTA CRUZ','MONTEREY','SAN BENITO')"
+
+const coveredBBoxEnvelope = "-123.55,35.75,-119.85,39.35"
+
 func (r *Runner) ingestEPANPLSuperfund(ctx context.Context) (int, error) {
 	params := url.Values{}
-	params.Set("where", "STATE_CODE='CA' AND UPPER(COUNTY) IN ('SAN FRANCISCO','SAN MATEO','SANTA CLARA','ALAMEDA','CONTRA COSTA','MARIN','SONOMA','NAPA','SOLANO')")
+	params.Set("where", "STATE_CODE='CA' AND UPPER(COUNTY) IN "+coveredCountiesSQL)
 	params.Set("outFields", "OBJECTID,EPA_ID,SITE_NAME,NPL_STATUS_CODE,FEDERAL_FACILITY_DETER_CODE,COUNTY,CITY_NAME,URL_ALIAS_TXT,SITE_FEATURE_DESCRIPTION")
 	params.Set("geometryPrecision", "5")
 
@@ -256,7 +260,7 @@ func (r *Runner) ingestEPANPLSuperfund(ctx context.Context) (int, error) {
 }
 
 func (r *Runner) ingestDTSCEnviroStor(ctx context.Context) (int, error) {
-	where := "UPPER(county) IN ('SAN FRANCISCO','SAN MATEO','SANTA CLARA','ALAMEDA','CONTRA COSTA','MARIN','SONOMA','NAPA','SOLANO') " +
+	where := "UPPER(county) IN " + coveredCountiesSQL + " " +
 		"AND (site_type IN ('Federal Superfund','Military Evaluation','Military Cleanup') " +
 		"OR UPPER(project_name) LIKE '%PRESIDIO%' " +
 		"OR UPPER(project_name) LIKE '%TREASURE ISLAND%' " +
@@ -269,7 +273,14 @@ func (r *Runner) ingestDTSCEnviroStor(ctx context.Context) (int, error) {
 		"OR UPPER(project_name) LIKE '%CONCORD NAVAL%' " +
 		"OR UPPER(project_name) LIKE '%TRAVIS%' " +
 		"OR UPPER(project_name) LIKE '%HAMILTON%' " +
-		"OR UPPER(project_name) LIKE '%OAKLAND ARMY%')"
+		"OR UPPER(project_name) LIKE '%OAKLAND ARMY%' " +
+		"OR UPPER(project_name) LIKE '%FORT ORD%' " +
+		"OR UPPER(project_name) LIKE '%MCCLELLAN%' " +
+		"OR UPPER(project_name) LIKE '%MATHER%' " +
+		"OR UPPER(project_name) LIKE '%SACRAMENTO ARMY%' " +
+		"OR UPPER(project_name) LIKE '%SHARPE%' " +
+		"OR UPPER(project_name) LIKE '%TRACY DEFENSE%' " +
+		"OR UPPER(project_name) LIKE '%ROUGH AND READY%')"
 
 	params := url.Values{}
 	params.Set("where", where)
@@ -344,7 +355,7 @@ func (r *Runner) ingestDTSCEnviroStor(ctx context.Context) (int, error) {
 
 func (r *Runner) ingestUSACEFUDS(ctx context.Context) (int, error) {
 	params := url.Values{}
-	params.Set("where", "STATE='CA' AND UPPER(COUNTY) IN ('SAN FRANCISCO','SAN MATEO','SANTA CLARA','ALAMEDA','CONTRA COSTA','MARIN','SONOMA','NAPA','SOLANO')")
+	params.Set("where", "STATE='CA' AND UPPER(COUNTY) IN "+coveredCountiesSQL)
 	params.Set("outFields", "FUDSUNIQUEPROPERTYNUMBER,FEATURENAME,CLOSESTCITY,COUNTY,CURRENTOWNER,STATUS,HASPROJECTS,NOFURTHERACTION,FEATUREDESCRIPTION,EMSMGMTACTIONPLANLINK")
 	params.Set("geometryPrecision", "5")
 
@@ -404,7 +415,7 @@ func (r *Runner) ingestUSACEFUDS(ctx context.Context) (int, error) {
 func (r *Runner) ingestEPAFederalPFAS(ctx context.Context) (int, error) {
 	params := url.Values{}
 	params.Set("where", "1=1")
-	params.Set("geometry", "-123.5,36.85,-121.52,38.85")
+	params.Set("geometry", coveredBBoxEnvelope)
 	params.Set("geometryType", "esriGeometryEnvelope")
 	params.Set("inSR", "4326")
 	params.Set("spatialRel", "esriSpatialRelIntersects")
@@ -500,7 +511,7 @@ func (r *Runner) ingestEPAUCMRPFAS(ctx context.Context) (int, error) {
 
 	params := url.Values{}
 	params.Set("where", "Result_At_or_Above_UCMR_MRL='Yes'")
-	params.Set("geometry", "-123.5,36.85,-121.45,38.85")
+	params.Set("geometry", coveredBBoxEnvelope)
 	params.Set("geometryType", "esriGeometryEnvelope")
 	params.Set("inSR", "4326")
 	params.Set("spatialRel", "esriSpatialRelIntersects")
@@ -573,7 +584,7 @@ func (r *Runner) ingestEPAUCMRPFAS(ctx context.Context) (int, error) {
 func (r *Runner) ingestSWRCBGAMAPFAS(ctx context.Context) (int, error) {
 	params := url.Values{}
 	params.Set("where", "1=1")
-	params.Set("geometry", "-123.5,36.85,-121.52,38.85")
+	params.Set("geometry", coveredBBoxEnvelope)
 	params.Set("geometryType", "esriGeometryEnvelope")
 	params.Set("inSR", "4326")
 	params.Set("spatialRel", "esriSpatialRelIntersects")
@@ -714,6 +725,7 @@ func isMilitaryBaseName(name string) bool {
 	for _, kw := range []string{
 		"PRESIDIO", "TREASURE ISLAND", "HUNTERS POINT", "ALAMEDA NAS", "ALAMEDA NAVY",
 		"MOFFETT", "MARE ISL", "CONCORD NAVAL", "TRAVIS", "HAMILTON", "OAKLAND ARMY",
+		"FORT ORD", "MCCLELLAN", "MATHER", "SACRAMENTO ARMY", "SHARPE", "TRACY DEFENSE",
 		"NAVAL", "AIR FORCE", "ARMY", "MILITARY", "BATTERY", "NIKE",
 	} {
 		if strings.Contains(u, kw) {

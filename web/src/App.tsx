@@ -4,6 +4,7 @@ import {
   ChevronDown,
   ChevronLeft,
   ChevronRight,
+  Compass,
   Database,
   Droplets,
   Home,
@@ -29,12 +30,13 @@ import type {
   LayerVisibility,
   LookupResponse,
   OverviewResponse,
+  RegionSummary,
   SelectedMapItem,
   StatusResponse,
 } from "./types/water";
 
-function isInBayArea(lat: number, lon: number): boolean {
-  return lat >= 36.85 && lat <= 38.95 && lon >= -123.6 && lon <= -121.15;
+function isInCoveredRegion(lat: number, lon: number): boolean {
+  return lat >= 35.75 && lat <= 39.4 && lon >= -123.6 && lon <= -119.85;
 }
 
 export const App: React.FC = () => {
@@ -47,6 +49,7 @@ export const App: React.FC = () => {
   const [lookup, setLookup] = useState<LookupResponse | null>(null);
   const [selectedItem, setSelectedItem] = useState<SelectedMapItem | null>(null);
   const [userLocation, setUserLocation] = useState<{ lat: number; lon: number } | null>(null);
+  const [activeRegion, setActiveRegion] = useState<string>("ALL");
 
   // Desktop sidebar state
   const [sidebarOpen, setSidebarOpen] = useState(true);
@@ -183,11 +186,11 @@ export const App: React.FC = () => {
           setUserLocation({ lat, lon });
           setFlyToTarget({ lat, lon, zoom: 11.5, seq: Date.now() });
 
-          if (isInBayArea(lat, lon)) {
+          if (isInCoveredRegion(lat, lon)) {
             runSearchCoords(lat, lon);
           } else if (interactive) {
             setError(
-              "Detected your location outside the 9 Bay Area counties. Try entering a Bay Area address below.",
+              "Detected your location outside the 18 covered Northern & Central CA counties. Try entering a Bay Area, Sacramento, Stockton, or Monterey address below.",
             );
           }
         },
@@ -196,12 +199,12 @@ export const App: React.FC = () => {
           if (interactive) {
             if (!window.isSecureContext) {
               setError(
-                "Location detection requires HTTPS in your browser. Enter a Bay Area address below.",
+                "Location detection requires HTTPS in your browser. Enter a California address below.",
               );
             } else if (geoErr.code === geoErr.PERMISSION_DENIED) {
-              setError("Location permission was denied. Enter a Bay Area address below.");
+              setError("Location permission was denied. Enter a California address below.");
             } else {
-              setError("Could not detect your location. Enter a Bay Area address below.");
+              setError("Could not detect your location. Enter a California address below.");
             }
           }
         },
@@ -234,6 +237,7 @@ export const App: React.FC = () => {
     setLookup(null);
     setSelectedItem(null);
     setUserLocation(null);
+    setActiveRegion("ALL");
     setQueryText("");
     setError(null);
     setMobileSheet("search");
@@ -241,6 +245,27 @@ export const App: React.FC = () => {
     const url = new URL(window.location.href);
     url.searchParams.delete("address");
     window.history.replaceState({}, "", url.toString());
+  }, []);
+
+  const regions: RegionSummary[] = overview?.regions ?? status?.regions ?? [];
+  const activeRegionObj = regions.find((r) => r.code === activeRegion) ?? null;
+
+  const handleSelectRegion = useCallback((reg: RegionSummary | null) => {
+    setLookup(null);
+    setSelectedItem(null);
+    setError(null);
+    if (!reg) {
+      setActiveRegion("ALL");
+      setResetViewSeq((s) => s + 1);
+      return;
+    }
+    setActiveRegion(reg.code);
+    setFlyToTarget({
+      lat: reg.centerLat,
+      lon: reg.centerLon,
+      zoom: reg.defaultZoom,
+      seq: Date.now(),
+    });
   }, []);
 
   return (
@@ -267,7 +292,7 @@ export const App: React.FC = () => {
           <button
             type="button"
             onClick={handleReset}
-            title="Show Full Bay Area Overview"
+            title="Show Full Northern CA Overview"
             className="flex items-center gap-2 text-left"
           >
             <div className="flex h-6 w-6 items-center justify-center rounded-lg border border-sky-500/35 bg-sky-500/15 text-sky-400">
@@ -276,7 +301,11 @@ export const App: React.FC = () => {
             <div className="leading-tight">
               <div className="text-xs font-bold text-white">Water Sources</div>
               <div className="text-[9px] text-sky-300/90">
-                {lookup ? "Tap for Full View" : "Bay Area, CA"}
+                {lookup
+                  ? "Tap for Full View"
+                  : activeRegionObj
+                    ? activeRegionObj.displayName
+                    : "Northern CA · SWRCB"}
               </div>
             </div>
           </button>
@@ -329,7 +358,7 @@ export const App: React.FC = () => {
             <button
               type="button"
               onClick={handleReset}
-              title="Show Full Bay Area Overview"
+              title="Show Full Northern CA Overview"
               className="flex items-center gap-2.5 text-left"
             >
               <div className="flex h-8 w-8 items-center justify-center rounded-xl border border-sky-500/35 bg-sky-500/15 text-sky-400">
@@ -339,7 +368,7 @@ export const App: React.FC = () => {
                 <div className="flex items-center gap-1.5">
                   <h1 className="text-sm font-bold tracking-tight text-white">Water Sources</h1>
                   <span className="rounded-full border border-sky-500/30 bg-sky-500/10 px-1.5 py-0.5 text-[10px] font-semibold text-sky-300">
-                    Bay Area, CA
+                    {activeRegionObj ? activeRegionObj.shortName : "Northern CA · SWRCB"}
                   </span>
                 </div>
                 <p className="text-[11px] text-slate-400">SWRCB · SDWIS · Aqueducts & Treatment</p>
@@ -394,7 +423,7 @@ export const App: React.FC = () => {
               <div className="mb-3 flex items-center gap-2.5 rounded-xl border border-sky-500/35 bg-sky-500/10 p-3 text-xs text-sky-200">
                 <Loader2 className="h-4 w-4 shrink-0 animate-spin text-sky-400" />
                 <div>
-                  <div className="font-semibold">Loading SWRCB Bay Area Public Data…</div>
+                  <div className="font-semibold">Loading SWRCB Public Data…</div>
                   <div className="text-[11px] text-sky-300/80">{status.ingestStage}</div>
                 </div>
               </div>
@@ -422,9 +451,9 @@ export const App: React.FC = () => {
                     Where does your tap water come from?
                   </h2>
                   <p className="mt-1.5 text-xs leading-relaxed text-slate-300">
-                    Enter any Bay Area address above, share your location, or click a service area
-                    on the map to trace the full journey from Sierra snowmelt, rivers, creeks, and
-                    aquifers through aqueducts and treatment plants to your tap.
+                    Enter any address across 18 Northern &amp; Central California counties (SF Bay
+                    Area, Sacramento, Stockton &amp; San Joaquin, Santa Cruz &amp; Monterey Bay),
+                    share your location, or click a service area on the map.
                   </p>
                   <div className="mt-3 grid grid-cols-2 gap-2 text-[11px]">
                     <div className="rounded-xl bg-slate-950/60 p-2.5">
@@ -440,19 +469,70 @@ export const App: React.FC = () => {
                       </div>
                     </div>
                     <div className="rounded-xl bg-slate-950/60 p-2.5">
-                      <div className="text-slate-400">SDWIS Facilities</div>
-                      <div className="mt-0.5 text-base font-bold text-amber-300">
-                        {status?.counts.facilities.toLocaleString() ?? "—"}
+                      <div className="text-slate-400">Public Reservoirs</div>
+                      <div className="mt-0.5 text-base font-bold text-sky-300">
+                        {status?.counts.waterFeatures.toLocaleString() ?? "—"}
                       </div>
                     </div>
                     <div className="rounded-xl bg-slate-950/60 p-2.5">
                       <div className="text-slate-400">Mapped Aqueducts</div>
-                      <div className="mt-0.5 text-base font-bold text-sky-300">
+                      <div className="mt-0.5 text-base font-bold text-amber-300">
                         {status?.counts.aqueducts.toLocaleString() ?? "—"}
                       </div>
                     </div>
                   </div>
                 </div>
+
+                {regions.length > 0 && (
+                  <div className="rounded-2xl border border-slate-800 bg-slate-900/65 p-3.5">
+                    <div className="flex items-center justify-between">
+                      <div className="flex items-center gap-1.5 text-[11px] font-semibold text-slate-200">
+                        <Compass className="h-3.5 w-3.5 text-sky-400" />
+                        SWRCB Hydrologic Regions
+                      </div>
+                      {activeRegion !== "ALL" && (
+                        <button
+                          type="button"
+                          onClick={() => handleSelectRegion(null)}
+                          className="text-[10px] font-semibold text-sky-400 hover:text-sky-300"
+                        >
+                          All 18 Counties
+                        </button>
+                      )}
+                    </div>
+                    <div className="mt-2 space-y-1.5">
+                      {regions.map((r) => {
+                        const isActive = activeRegion === r.code;
+                        return (
+                          <button
+                            key={r.code}
+                            type="button"
+                            onClick={() => handleSelectRegion(isActive ? null : r)}
+                            className={`w-full rounded-xl border px-2.5 py-2 text-left transition ${
+                              isActive
+                                ? "border-sky-400/60 bg-sky-500/15"
+                                : "border-slate-800 bg-slate-950/50 hover:border-slate-700 hover:bg-slate-900/80"
+                            }`}
+                          >
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="text-xs font-semibold text-white">
+                                {r.displayName}
+                              </span>
+                              <span className="shrink-0 font-mono text-[10px] text-sky-300">
+                                {r.counties.length} counties
+                              </span>
+                            </div>
+                            <div className="mt-0.5 text-[10px] text-slate-400">
+                              {r.waterSystems.toLocaleString()} systems ·{" "}
+                              {r.serviceBoundaries.toLocaleString()} boundaries ·{" "}
+                              {r.reservoirs.toLocaleString()} reservoirs
+                            </div>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
 
                 <div className="rounded-2xl border border-slate-800/80 bg-slate-900/50 p-3.5 text-[11px] text-slate-400">
                   <div className="flex items-center gap-1.5 font-semibold text-slate-200">
@@ -460,11 +540,11 @@ export const App: React.FC = () => {
                     100% Public Data Sources
                   </div>
                   <ul className="mt-1.5 space-y-1 pl-1">
-                    <li>• California SWRCB System Area Boundary Layer (SABL)</li>
-                    <li>• SWRCB Drinking Water Watch & EPA SDWIS Facilities/Treatments</li>
-                    <li>• SWRCB Electronic Annual Reports (EAR) & SAFER Risk Status</li>
-                    <li>• EPA Superfund NPL, USACE FUDS, DTSC EnviroStor &amp; EPA UCMR/GAMA PFAS</li>
-                    <li>• Public CCRs (Presidio, SFPUC, EBMUD, Valley Water, Marin, CCWD)</li>
+                    <li>• California SWRCB SABL, Drinking Water Watch, EAR &amp; SAFER</li>
+                    <li>• CA DWR i12 Surveyed Aqueducts &amp; DSOD Public Reservoirs</li>
+                    <li>• EPA SDWIS Treatments, Superfund NPL, USACE FUDS &amp; DTSC EnviroStor</li>
+                    <li>• EPA UCMR 5 &amp; SWRCB GAMA PFAS + Municipal Water Main GIS/Permits</li>
+                    <li>• Public CCRs (SF Bay, Sacramento, Stockton/SJ &amp; Monterey Bay)</li>
                   </ul>
                 </div>
               </div>
@@ -477,7 +557,7 @@ export const App: React.FC = () => {
                 className={`h-2 w-2 rounded-full ${status?.ok ? "bg-emerald-400" : "bg-amber-400"}`}
               />
               {status?.counts.serviceBoundaries
-                ? `PostGIS · ${status.counts.serviceBoundaries} Bay Area boundaries`
+                ? `PostGIS · ${status.counts.serviceBoundaries.toLocaleString()} boundaries (18 counties)`
                 : "PostGIS connected"}
             </span>
             {lookup && (
@@ -550,6 +630,36 @@ export const App: React.FC = () => {
                 <div className="flex items-start gap-2 rounded-xl border border-rose-500/35 bg-rose-500/10 px-2.5 py-2 text-[11px] text-rose-200">
                   <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-rose-400" />
                   <span>{error}</span>
+                </div>
+              )}
+
+              {!lookup && regions.length > 0 && (
+                <div className="no-scrollbar flex items-center gap-1.5 overflow-x-auto pb-0.5">
+                  <button
+                    type="button"
+                    onClick={() => handleSelectRegion(null)}
+                    className={`shrink-0 rounded-full border px-2.5 py-0.5 text-[10px] font-semibold transition ${
+                      activeRegion === "ALL"
+                        ? "border-sky-400/70 bg-sky-500/20 text-sky-200"
+                        : "border-slate-700/80 bg-slate-900/80 text-slate-400"
+                    }`}
+                  >
+                    All CA (18)
+                  </button>
+                  {regions.map((r) => (
+                    <button
+                      key={r.code}
+                      type="button"
+                      onClick={() => handleSelectRegion(activeRegion === r.code ? null : r)}
+                      className={`shrink-0 rounded-full border px-2.5 py-0.5 text-[10px] font-semibold transition ${
+                        activeRegion === r.code
+                          ? "border-sky-400/70 bg-sky-500/20 text-sky-200"
+                          : "border-slate-700/80 bg-slate-900/80 text-slate-300"
+                      }`}
+                    >
+                      R{r.boardNumber} · {r.shortName}
+                    </button>
+                  ))}
                 </div>
               )}
 

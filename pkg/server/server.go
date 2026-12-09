@@ -15,6 +15,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/llarco/water-sources/pkg/catalog"
 	"github.com/llarco/water-sources/pkg/geocode"
 	"github.com/llarco/water-sources/pkg/ingest"
 )
@@ -150,8 +151,80 @@ func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 		IngestRunning: running,
 		IngestStage:   stage,
 		Counts:        counts,
+		Regions:       s.getRegionSummaries(ctx),
 		LastIngestRun: lastRun,
 	})
+}
+
+func (s *Server) getRegionSummaries(ctx context.Context) []RegionSummary {
+	sysByCounty := map[string]int{}
+	if rows, err := s.pool.Query(ctx, `SELECT UPPER(county), COUNT(*) FROM water_systems GROUP BY UPPER(county)`); err == nil {
+		for rows.Next() {
+			var c string
+			var n int
+			if rows.Scan(&c, &n) == nil {
+				sysByCounty[c] = n
+			}
+		}
+		rows.Close()
+	}
+	bndByCounty := map[string]int{}
+	if rows, err := s.pool.Query(ctx, `SELECT UPPER(county), COUNT(*) FROM service_boundaries GROUP BY UPPER(county)`); err == nil {
+		for rows.Next() {
+			var c string
+			var n int
+			if rows.Scan(&c, &n) == nil {
+				bndByCounty[c] = n
+			}
+		}
+		rows.Close()
+	}
+	resByCounty := map[string]int{}
+	if rows, err := s.pool.Query(ctx, `SELECT UPPER(county), COUNT(*) FROM water_features WHERE feature_type = 'reservoir' GROUP BY UPPER(county)`); err == nil {
+		for rows.Next() {
+			var c string
+			var n int
+			if rows.Scan(&c, &n) == nil {
+				resByCounty[c] = n
+			}
+		}
+		rows.Close()
+	}
+	envByCounty := map[string]int{}
+	if rows, err := s.pool.Query(ctx, `SELECT UPPER(county), COUNT(*) FROM environmental_sites GROUP BY UPPER(county)`); err == nil {
+		for rows.Next() {
+			var c string
+			var n int
+			if rows.Scan(&c, &n) == nil {
+				envByCounty[c] = n
+			}
+		}
+		rows.Close()
+	}
+
+	out := make([]RegionSummary, 0, len(catalog.SWRCBRegions))
+	for _, r := range catalog.SWRCBRegions {
+		rs := RegionSummary{
+			Code:        r.Code,
+			BoardNumber: r.BoardNumber,
+			BoardName:   r.BoardName,
+			ShortName:   r.ShortName,
+			DisplayName: r.DisplayName,
+			Counties:    r.Counties,
+			CenterLat:   r.CenterLat,
+			CenterLon:   r.CenterLon,
+			DefaultZoom: r.DefaultZoom,
+			Description: r.Description,
+		}
+		for _, c := range r.Counties {
+			rs.WaterSystems += sysByCounty[c]
+			rs.ServiceBoundaries += bndByCounty[c]
+			rs.Reservoirs += resByCounty[c]
+			rs.EnvironmentalSites += envByCounty[c]
+		}
+		out = append(out, rs)
+	}
+	return out
 }
 
 func (s *Server) handleOverview(w http.ResponseWriter, r *http.Request) {
@@ -162,6 +235,7 @@ func (s *Server) handleOverview(w http.ResponseWriter, r *http.Request) {
 		ServiceBoundaries:  emptyFeatureCollection(),
 		EnvironmentalSites: s.loadAllEnvironmentalGeoJSON(ctx),
 		PFASPoints:         s.loadAllPFASGeoJSON(ctx),
+		Regions:            s.getRegionSummaries(ctx),
 		Stats:              s.getCounts(ctx),
 	}
 
@@ -243,31 +317,36 @@ func (s *Server) handleOverview(w http.ResponseWriter, r *http.Request) {
 		fRows.Close()
 	}
 
-	// Include simplified service boundaries for major Bay Area systems (population >= 3000) for clickable overview!
+	// Include simplified service boundaries for major Northern/Central CA systems (population >= 3000) for clickable overview!
 	bRows, err := s.pool.Query(ctx, `
 		SELECT sb.pwsid, sb.water_system_name, sb.county, COALESCE(ws.population, 0),
 			ST_AsGeoJSON(ST_SimplifyPreserveTopology(sb.geom, 0.001), 4)
 		FROM service_boundaries sb
 		JOIN water_systems ws ON ws.pwsid = sb.pwsid
 		WHERE LOWER(sb.boundary_type) = 'water service area'
-		  AND (ws.population >= 3000 OR sb.pwsid = 'CA3810700')
+		  AND (ws.population >= 3000 OR sb.pwsid IN ('CA3810700', 'CA3810702', 'CA0110016'))
 		ORDER BY ws.population DESC
-		LIMIT 80
+		LIMIT 180
 	`)
 	if err == nil {
 		for bRows.Next() {
 			var pwsid, name, county, gj string
 			var pop int
 			if bRows.Scan(&pwsid, &name, &county, &pop, &gj) == nil {
+				regCode := ""
+				if reg := catalog.RegionForCounty(county); reg != nil {
+					regCode = reg.Code
+				}
 				resp.ServiceBoundaries.Features = append(resp.ServiceBoundaries.Features, GeoJSONFeature{
 					Type:     "Feature",
 					ID:       "overview-boundary-" + pwsid,
 					Geometry: json.RawMessage(gj),
 					Properties: map[string]any{
-						"pwsid":      pwsid,
-						"name":       name,
-						"county":     county,
-						"population": pop,
+						"pwsid":           pwsid,
+						"name":            name,
+						"county":          county,
+						"swrcbRegionCode": regCode,
+						"population":      pop,
 					},
 				})
 			}

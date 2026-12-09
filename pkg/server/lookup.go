@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/llarco/water-sources/pkg/catalog"
 	"github.com/llarco/water-sources/pkg/ingest"
 )
 
@@ -19,7 +20,7 @@ func (s *Server) lookupByPoint(ctx context.Context, q QueryLocation) (*LookupRes
 		return nil, err
 	}
 	if len(matches) == 0 {
-		return nil, fmt.Errorf("no Bay Area water system boundary found near (%.5f, %.5f) — try an address in the 9 Bay Area counties (SF, San Mateo, Santa Clara, Alameda, Contra Costa, Marin, Sonoma, Napa, Solano)", q.Lat, q.Lon)
+		return nil, fmt.Errorf("no covered water system boundary found near (%.5f, %.5f) — try an address in SWRCB Regions 2, 3 (Monterey Bay), or 5 (Sacramento & San Joaquin / Stockton)", q.Lat, q.Lon)
 	}
 	q.MatchType = matchType
 	return s.buildLookupResponse(ctx, q, matches[0].PWSID, matches)
@@ -427,6 +428,10 @@ func (s *Server) loadSystemDetail(ctx context.Context, pwsid string, depth int) 
 	)
 	if err != nil {
 		return nil, err
+	}
+	if reg := catalog.RegionForCounty(sys.County); reg != nil {
+		sys.SWRCBRegionCode = reg.Code
+		sys.SWRCBRegionName = reg.DisplayName
 	}
 
 	// Treatments grouped by facility_id

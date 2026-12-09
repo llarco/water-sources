@@ -89,6 +89,9 @@ func (r *Runner) ingestDWRLocalCanals(ctx context.Context) (int, error) {
 	hetchGeoms := []string{}
 	mokelumneGeoms := []string{}
 	losVaquerosGeoms := []string{}
+	folsomSouthGeoms := []string{}
+	freeportGeoms := []string{}
+	modestoMainGeoms := []string{}
 
 	for _, f := range fc.Features {
 		if len(f.Geometry) == 0 || string(f.Geometry) == "null" {
@@ -103,6 +106,12 @@ func (r *Runner) ingestDWRLocalCanals(ctx context.Context) (int, error) {
 			mokelumneGeoms = append(mokelumneGeoms, string(f.Geometry))
 		case strings.Contains(name, "LOS VAQUEROS") || (strings.Contains(op, "CONTRA COSTA") && strings.Contains(name, "PIPELINE")):
 			losVaquerosGeoms = append(losVaquerosGeoms, string(f.Geometry))
+		case strings.Contains(name, "FOLSOM SOUTH"):
+			folsomSouthGeoms = append(folsomSouthGeoms, string(f.Geometry))
+		case strings.Contains(name, "FREEPORT REGIONAL"):
+			freeportGeoms = append(freeportGeoms, string(f.Geometry))
+		case strings.Contains(name, "MODESTO MAIN CANAL"):
+			modestoMainGeoms = append(modestoMainGeoms, string(f.Geometry))
 		}
 	}
 
@@ -234,6 +243,42 @@ func (r *Runner) ingestDWRLocalCanals(ctx context.Context) (int, error) {
 			"CCWD Public System Map (Generalized Corridor)",
 			string(canalJSON),
 		)
+	}
+
+	// 4. Folsom South Canal (SOLID DWR surveyed — Nimbus Dam north -> south)
+	if len(folsomSouthGeoms) > 0 {
+		if err := r.replaceAqueductWithGeoJSONs(ctx, "folsom-south-canal", folsomSouthGeoms,
+			"California DWR GIS (i12 Canals & Aqueducts — Surveyed Centerline)", "surveyed",
+			-121.2202, 38.6365, -121.2460, 38.3520,
+		); err != nil {
+			log.Printf("[ingest/dwr] WARN folsom-south-canal: %v", err)
+		} else {
+			upgraded++
+		}
+	}
+
+	// 5. Freeport Regional Water Authority Pipeline (SOLID DWR surveyed — Sacramento River west -> Vineyard east)
+	if len(freeportGeoms) > 0 {
+		if err := r.replaceAqueductWithGeoJSONs(ctx, "freeport-regional-pipeline", freeportGeoms,
+			"California DWR GIS (i12 Canals & Aqueducts — Surveyed Centerline)", "surveyed",
+			-121.5008, 38.4660, -121.2580, 38.4880,
+		); err != nil {
+			log.Printf("[ingest/dwr] WARN freeport-regional-pipeline: %v", err)
+		} else {
+			upgraded++
+		}
+	}
+
+	// 6. Modesto Main Canal (SOLID DWR surveyed — La Grange east -> Modesto west)
+	if len(modestoMainGeoms) > 0 {
+		if err := r.replaceAqueductWithGeoJSONs(ctx, "modesto-main-canal", modestoMainGeoms,
+			"California DWR GIS (i12 Canals & Aqueducts — Surveyed Centerline)", "surveyed",
+			-120.4420, 37.6650, -120.9960, 37.6400,
+		); err != nil {
+			log.Printf("[ingest/dwr] WARN modesto-main-canal: %v", err)
+		} else {
+			upgraded++
+		}
 	}
 
 	return upgraded, nil

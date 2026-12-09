@@ -781,7 +781,7 @@ export const WaterMap: React.FC<WaterMapProps> = ({
           .setHTML(
             `<div class="text-[10px] font-semibold uppercase tracking-wider text-cyan-300">${badge}${diam ? ` · ${diam}"` : ""}</div>
              <div class="mt-0.5 text-xs font-semibold text-white">${p.streetName ?? ""}</div>
-             <div class="text-[10px] text-slate-400">${p.fromStreet && p.toStreet ? `${p.fromStreet} – ${p.toStreet}` : (p.fromStreet || p.material || "Bay Area Water Main GIS")}</div>`,
+             <div class="text-[10px] text-slate-400">${p.fromStreet && p.toStreet ? `${p.fromStreet} – ${p.toStreet}` : (p.fromStreet || p.material || "Public Water Main GIS")}</div>`,
           )
           .addTo(map);
       });
@@ -791,7 +791,7 @@ export const WaterMap: React.FC<WaterMapProps> = ({
       });
     }
 
-    // Viewport-driven Bay Area street water mains loader
+    // Viewport-driven street water mains loader across covered SWRCB Northern CA regions
     let mainsTimer: number | null = null;
     const refreshViewportMains = () => {
       if (mainsTimer) window.clearTimeout(mainsTimer);
@@ -804,8 +804,8 @@ export const WaterMap: React.FC<WaterMapProps> = ({
           return;
         }
         const b = map.getBounds();
-        // Query whenever viewport intersects the 9-county Bay Area bounding box
-        if (b.getEast() < -123.6 || b.getWest() > -121.2 || b.getNorth() < 36.85 || b.getSouth() > 38.95) {
+        // Query whenever viewport intersects the 18-county Northern & Central CA bounding box
+        if (b.getEast() < -123.6 || b.getWest() > -119.85 || b.getNorth() < 35.75 || b.getSouth() > 39.4) {
           src.setData(EMPTY_FC as unknown as GeoJSON.GeoJSON);
           return;
         }
@@ -1029,15 +1029,15 @@ export const WaterMap: React.FC<WaterMapProps> = ({
     animFrameRef.current = requestAnimationFrame(animate);
   };
 
-  // Initialize MapLibre once (centered on full Bay Area overview by default)
+  // Initialize MapLibre once (centered on full Northern & Central CA SWRCB overview by default)
   useEffect(() => {
     if (!containerRef.current || mapRef.current) return;
     const isDesktop = window.innerWidth >= 1024;
     const map = new maplibregl.Map({
       container: containerRef.current,
       style: buildBasemapStyle(basemap),
-      center: isDesktop ? [-121.65, 37.82] : [-122.05, 37.78],
-      zoom: isDesktop ? 7.6 : 7.4,
+      center: isDesktop ? [-121.35, 37.68] : [-121.65, 37.68],
+      zoom: isDesktop ? 6.9 : 6.4,
       minZoom: 5,
       maxZoom: 19,
       attributionControl: { compact: true },
@@ -1109,14 +1109,14 @@ export const WaterMap: React.FC<WaterMapProps> = ({
     );
   }, [lookup, fitBoundsSeq]);
 
-  // Fly back to full Bay Area overview when user resets
+  // Fly back to full Northern & Central CA overview when user resets
   useEffect(() => {
     const map = mapRef.current;
     if (!map || resetViewSeq === 0) return;
     const isDesktop = window.innerWidth >= 1024;
     map.flyTo({
-      center: isDesktop ? [-121.65, 37.82] : [-122.05, 37.78],
-      zoom: isDesktop ? 7.6 : 7.4,
+      center: isDesktop ? [-121.35, 37.68] : [-121.65, 37.68],
+      zoom: isDesktop ? 6.9 : 6.4,
       padding: { top: 0, bottom: 0, left: 0, right: 0 },
       duration: 900,
     });

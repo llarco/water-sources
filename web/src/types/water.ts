@@ -88,12 +88,31 @@ export interface ViolationDetail {
   ruleName: string;
 }
 
+export interface RegionSummary {
+  code: string;
+  boardNumber: number;
+  boardName: string;
+  shortName: string;
+  displayName: string;
+  counties: string[];
+  centerLat: number;
+  centerLon: number;
+  defaultZoom: number;
+  description: string;
+  waterSystems: number;
+  serviceBoundaries: number;
+  reservoirs: number;
+  environmentalSites: number;
+}
+
 export interface WaterSystemDetail {
   pwsid: string;
   name: string;
   role: "retailer" | "wholesaler";
   depth: number;
   county: string;
+  swrcbRegionCode?: string;
+  swrcbRegionName?: string;
   city: string;
   regulatingAgency: string;
   federalType: string;
@@ -217,6 +236,7 @@ export interface StatusResponse {
   ingestRunning: boolean;
   ingestStage: string;
   counts: StatusCounts;
+  regions?: RegionSummary[];
   lastIngestRun?: IngestRunSummary;
 }
 
@@ -227,6 +247,7 @@ export interface OverviewResponse {
   environmentalSites?: GeoJSONCollection;
   pfasPoints?: GeoJSONCollection;
   stats: StatusCounts;
+  regions?: RegionSummary[];
 }
 
 export interface SuggestResponse {

@@ -22,24 +22,24 @@ const PRESETS = [
     address: "1235 Ramsel Ct, San Francisco, CA 94129",
   },
   {
-    label: "SF City Hall",
-    address: "1 Dr Carlton B Goodlett Pl, San Francisco, CA 94102",
-  },
-  {
     label: "Oakland",
     address: "1 Frank H Ogawa Plaza, Oakland, CA 94612",
   },
   {
-    label: "San Jose",
-    address: "200 E Santa Clara St, San Jose, CA 95113",
+    label: "Sacramento",
+    address: "1315 10th St, Sacramento, CA 95814",
   },
   {
-    label: "Mill Valley",
-    address: "26 Corte Madera Ave, Mill Valley, CA 94941",
+    label: "Stockton",
+    address: "425 N El Dorado St, Stockton, CA 95202",
   },
   {
-    label: "Concord",
-    address: "1950 Parkside Dr, Concord, CA 94519",
+    label: "Santa Cruz",
+    address: "809 Center St, Santa Cruz, CA 95060",
+  },
+  {
+    label: "Monterey",
+    address: "580 Pacific St, Monterey, CA 93940",
   },
 ];
 
@@ -111,7 +111,7 @@ export const SearchBar: React.FC<SearchBarProps> = ({
                   setOpen(true);
                 }
               }}
-              placeholder="Enter Bay Area address..."
+              placeholder="Enter Northern CA address..."
               className="w-full rounded-xl border border-slate-700/80 bg-slate-900/90 py-2.5 pl-9 pr-20 text-base sm:text-sm text-slate-100 placeholder-slate-400 shadow-inner outline-none transition focus:border-sky-400/80 focus:ring-2 focus:ring-sky-500/20"
             />
             {value && !loading && (

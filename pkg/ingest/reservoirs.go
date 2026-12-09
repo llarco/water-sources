@@ -11,6 +11,8 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+
+	"github.com/llarco/water-sources/pkg/catalog"
 )
 
 const (
@@ -18,18 +20,6 @@ const (
 	sanBrunoWaterTankURL = "https://services2.arcgis.com/iLsFVn6d1pmqKEfA/arcgis/rest/services/Water_Sprypoint/FeatureServer/12/query"
 	fairfieldResURL      = "https://services1.arcgis.com/A14KNJpxNyBTu19J/arcgis/rest/services/Fairfield_Municipal_Utility_Water_System_Projects_Map_WFL1/FeatureServer/1/query"
 )
-
-var dsodBayAreaCounties = map[string]bool{
-	"SAN FRANCISCO": true,
-	"SAN MATEO":     true,
-	"SANTA CLARA":   true,
-	"ALAMEDA":       true,
-	"CONTRA COSTA":  true,
-	"MARIN":         true,
-	"SONOMA":        true,
-	"NAPA":          true,
-	"SOLANO":        true,
-}
 
 var nonSlugChars = regexp.MustCompile(`[^a-z0-9]+`)
 
@@ -75,7 +65,7 @@ func (r *Runner) ingestDSODReservoirs(ctx context.Context) (int, error) {
 	for {
 		params := url.Values{}
 		params.Set("where", "1=1")
-		params.Set("geometry", "-123.55,36.85,-121.30,38.95")
+		params.Set("geometry", "-123.55,35.75,-119.85,39.35")
 		params.Set("geometryType", "esriGeometryEnvelope")
 		params.Set("inSR", "4326")
 		params.Set("spatialRel", "esriSpatialRelIntersects")
@@ -117,7 +107,7 @@ func (r *Runner) ingestDSODReservoirs(ctx context.Context) (int, error) {
 			}
 			kv := parseDSODPopup(info)
 			county := strings.ToUpper(strings.TrimSpace(kv["County"]))
-			if !dsodBayAreaCounties[county] {
+			if !catalog.IsCoveredCounty(county) {
 				continue
 			}
 			owner := strings.TrimSpace(kv["Owner_Name"])
@@ -390,6 +380,30 @@ func isPublicWaterReservoir(owner, ownerType, damName string) bool {
 		"solano irrigation district",
 		"pacheco pass water district",
 		"stanford university",
+		"city of sacramento",
+		"sacramento county",
+		"sacramento municipal utility",
+		"city of roseville",
+		"city of folsom",
+		"city of davis",
+		"city of west sacramento",
+		"placer county water",
+		"el dorado irrigation",
+		"nevada irrigation",
+		"city of stockton",
+		"stockton east water",
+		"modesto irrigation",
+		"turlock irrigation",
+		"oakdale irrigation",
+		"south san joaquin irrigation",
+		"city of modesto",
+		"city of santa cruz",
+		"city of watsonville",
+		"california american water",
+		"monterey county water resources",
+		"san benito county water",
+		"u.s. bureau of reclamation",
+		"u.s. army corps",
 	} {
 		if strings.Contains(ownL, keep) {
 			return true
@@ -451,6 +465,36 @@ func mapDSODOwnerToPWSIDs(owner string) []string {
 		return []string{"CA4910016"}
 	case strings.Contains(o, "department of water resources"):
 		return []string{"CA0110001", "CA4310027", "CA0110010", "CA4810003", "CA2810003"}
+	case strings.Contains(o, "city of sacramento"):
+		return []string{"CA3410020"}
+	case strings.Contains(o, "sacramento county"):
+		return []string{"CA3410029"}
+	case strings.Contains(o, "placer county water"):
+		return []string{"CA3110025", "CA3110005", "CA3110008"}
+	case strings.Contains(o, "el dorado irrigation"):
+		return []string{"CA0910001"}
+	case strings.Contains(o, "city of roseville"):
+		return []string{"CA3110008"}
+	case strings.Contains(o, "city of folsom"):
+		return []string{"CA3410014"}
+	case strings.Contains(o, "stockton east") || strings.Contains(o, "city of stockton"):
+		return []string{"CA3910012", "CA3910001"}
+	case strings.Contains(o, "modesto irrigation") || strings.Contains(o, "city of modesto"):
+		return []string{"CA5010010"}
+	case strings.Contains(o, "turlock irrigation"):
+		return []string{"CA5010019"}
+	case strings.Contains(o, "south san joaquin"):
+		return []string{"CA3910011", "CA3910005", "CA3910015"}
+	case strings.Contains(o, "city of santa cruz"):
+		return []string{"CA4410010"}
+	case strings.Contains(o, "city of watsonville"):
+		return []string{"CA4410011"}
+	case strings.Contains(o, "california american"):
+		return []string{"CA2710004"}
+	case strings.Contains(o, "monterey county water"):
+		return []string{"CA2710010", "CA2710001", "CA2710017"}
+	case strings.Contains(o, "san benito county water"):
+		return []string{"CA3510001", "CA3510003"}
 	default:
 		return []string{}
 	}

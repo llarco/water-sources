@@ -19,11 +19,11 @@ type Options struct {
 	Counties []string // uppercase county names, or empty / ["ALL"] for statewide
 }
 
-// ParseCounties parses a comma-separated county list; empty defaults to the 9 Bay Area counties.
+// ParseCounties parses a comma-separated county list; empty defaults to all 18 covered Northern/Central CA counties.
 func ParseCounties(raw string) []string {
 	raw = strings.TrimSpace(raw)
 	if raw == "" {
-		return append([]string(nil), catalog.DefaultBayAreaCounties...)
+		return append([]string(nil), catalog.DefaultNorthernCACounties...)
 	}
 	if strings.EqualFold(raw, "ALL") {
 		return nil
@@ -37,7 +37,7 @@ func ParseCounties(raw string) []string {
 		}
 	}
 	if len(out) == 0 {
-		return append([]string(nil), catalog.DefaultBayAreaCounties...)
+		return append([]string(nil), catalog.DefaultNorthernCACounties...)
 	}
 	return out
 }

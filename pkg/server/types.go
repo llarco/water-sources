@@ -98,12 +98,31 @@ type ViolationDetail struct {
 	RuleName        string `json:"ruleName"`
 }
 
+type RegionSummary struct {
+	Code               string   `json:"code"`
+	BoardNumber        int      `json:"boardNumber"`
+	BoardName          string   `json:"boardName"`
+	ShortName          string   `json:"shortName"`
+	DisplayName        string   `json:"displayName"`
+	Counties           []string `json:"counties"`
+	CenterLat          float64  `json:"centerLat"`
+	CenterLon          float64  `json:"centerLon"`
+	DefaultZoom        float64  `json:"defaultZoom"`
+	Description        string   `json:"description"`
+	WaterSystems       int      `json:"waterSystems"`
+	ServiceBoundaries  int      `json:"serviceBoundaries"`
+	Reservoirs         int      `json:"reservoirs"`
+	EnvironmentalSites int      `json:"environmentalSites"`
+}
+
 type WaterSystemDetail struct {
 	PWSID                   string            `json:"pwsid"`
 	Name                    string            `json:"name"`
 	Role                    string            `json:"role"` // retailer | wholesaler
 	Depth                   int               `json:"depth"`
 	County                  string            `json:"county"`
+	SWRCBRegionCode         string            `json:"swrcbRegionCode,omitempty"`
+	SWRCBRegionName         string            `json:"swrcbRegionName,omitempty"`
 	City                    string            `json:"city"`
 	RegulatingAgency        string            `json:"regulatingAgency"`
 	FederalType             string            `json:"federalType"`
@@ -202,6 +221,7 @@ type OverviewResponse struct {
 	ServiceBoundaries  GeoJSONCollection `json:"serviceBoundaries"`
 	EnvironmentalSites GeoJSONCollection `json:"environmentalSites"`
 	PFASPoints         GeoJSONCollection `json:"pfasPoints"`
+	Regions            []RegionSummary   `json:"regions"`
 	Stats              StatusCounts      `json:"stats"`
 }
 
@@ -236,5 +256,6 @@ type StatusResponse struct {
 	IngestRunning bool              `json:"ingestRunning"`
 	IngestStage   string            `json:"ingestStage"`
 	Counts        StatusCounts      `json:"counts"`
+	Regions       []RegionSummary   `json:"regions"`
 	LastIngestRun *IngestRunSummary `json:"lastIngestRun,omitempty"`
 }

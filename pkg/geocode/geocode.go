@@ -187,9 +187,9 @@ func (c *Client) suggestPhoton(ctx context.Context, query string) ([]Suggestion,
 	params := url.Values{}
 	params.Set("q", query)
 	params.Set("limit", "5")
-	params.Set("lat", "37.78")
-	params.Set("lon", "-122.42")
-	params.Set("bbox", "-123.6,36.8,-119.4,38.9")
+	params.Set("lat", "37.85")
+	params.Set("lon", "-121.85")
+	params.Set("bbox", "-123.6,35.75,-119.4,39.4")
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet,
 		"https://photon.komoot.io/api/?"+params.Encode(), nil)

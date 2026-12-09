@@ -158,6 +158,7 @@ func (r *Runner) ingestBayAreaAgencyMains(ctx context.Context) (int, error) {
 		log.Printf("[ingest/bay-mains] stored %d mains from %s", n, j.label)
 	}
 
+	total += r.ingestNorCalMetroMains(ctx)
 	return total, nil
 }
 

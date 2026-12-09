@@ -121,8 +121,13 @@ const SystemCard: React.FC<{
           <h3 className="mt-1.5 text-sm font-bold leading-snug text-white">
             {system.name}
           </h3>
-          <div className="mt-0.5 text-[11px] text-slate-400">
-            {[system.county, system.regulatingAgency].filter(Boolean).join(" · ")}
+          <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[11px] text-slate-400">
+            <span>{[system.county, system.regulatingAgency].filter(Boolean).join(" · ")}</span>
+            {system.swrcbRegionName && (
+              <span className="rounded-md border border-sky-500/25 bg-sky-500/10 px-1.5 py-0.5 text-[10px] font-medium text-sky-300">
+                {system.swrcbRegionName}
+              </span>
+            )}
           </div>
         </div>
       </div>

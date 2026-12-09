@@ -8,6 +8,7 @@ go_library(
         "dww_ear_safer.go",
         "env_military.go",
         "ingest.go",
+        "norcal_mains.go",
         "reservoirs.go",
         "sabl.go",
         "sdwis.go",
