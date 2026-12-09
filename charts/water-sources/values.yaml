@@ -6,13 +6,13 @@ image:
 replicas: 1
 port: 8080
 
-# Secret synced by homelab-infra/host/sync-host.sh with shared Postgres credentials
+# Kubernetes Secret containing PostgreSQL connection credentials
 dbSecretName: "water-sources-db"
 
 # Comma-separated California counties to ingest (or "ALL" for statewide)
-ingestCounties: "SAN FRANCISCO,SAN MATEO,SANTA CLARA,ALAMEDA,CONTRA COSTA,MARIN,SONOMA,NAPA,SOLANO"
+ingestCounties: "SAN FRANCISCO,SAN MATEO,SANTA CLARA,ALAMEDA,CONTRA COSTA,MARIN,SONOMA,NAPA,SOLANO,SACRAMENTO,YOLO,PLACER,EL DORADO,SAN JOAQUIN,STANISLAUS,SANTA CRUZ,MONTEREY,SAN BENITO"
 
-# Automatically run initial Bay Area data ingest on startup if the database has no water systems yet
+# Automatically run initial data ingest on startup if the database has no water systems yet
 autoIngestOnEmpty: "true"
 
 # Weekly CronJob to refresh SWRCB/SDWIS/EAR/CNRA public datasets
