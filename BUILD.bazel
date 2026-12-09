@@ -1,6 +1,7 @@
 load("@rules_oci//oci:defs.bzl", "oci_image", "oci_push")
 load("@rules_pkg//pkg:pkg.bzl", "pkg_tar")
 load("//platforms:transition.bzl", "linux_amd64_filegroup")
+load("//tools/publish:defs.bzl", "release_publish")
 
 pkg_tar(
     name = "binary_tar",
@@ -43,4 +44,14 @@ oci_push(
     name = "push",
     image = ":image_linux_amd64",
     repository = "ghcr.io/llarco/water-sources/server",
+)
+
+release_publish(
+    name = "publish",
+    chart_dir = "charts/water-sources",
+    chart_files = ["//charts/water-sources:chart_files"],
+    chart_name = "water-sources",
+    chart_registry = "oci://ghcr.io/llarco/charts",
+    image_repository = "ghcr.io/llarco/water-sources/server",
+    oci_push = ":push",
 )

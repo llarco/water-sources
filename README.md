@@ -7,7 +7,7 @@ Interactive map and supply-chain explorer showing where Northern & Central Calif
 - **Backend (`cmd/water-sources`, `pkg/`)**: Go 1.23 HTTP server + PostGIS spatial API + public data ingestor (`serve`, `migrate`, `ingest`).
 - **Database**: PostgreSQL 16 + PostGIS; `water-sources` idempotently creates its own `water_sources` database, enables PostGIS, and runs schema migrations on startup.
 - **Frontend (`web/`)**: React 19, TypeScript, Tailwind CSS v4, and MapLibre GL JS (built with relative paths `./` so it runs cleanly at `/` or behind a sub-path prefix like `/water/`).
-- **Build & Deploy**: Bazel 8 (`rules_go`, `aspect_rules_js`, `rules_oci`) cross-compiling `linux/amd64` OCI images + Helm chart published to GHCR for Kubernetes / GitOps deployment.
+- **Build & Deploy**: Bazel 8 (`rules_go`, `aspect_rules_js`, `rules_oci`, `rules_helm`) cross-compiling `linux/amd64` OCI images + hermetic Helm chart testing, packaging, and publishing via `bazel run //:publish`.
 
 ## Public Data Sources
 
@@ -24,9 +24,12 @@ Interactive map and supply-chain explorer showing where Northern & Central Calif
 ## Development & Publishing
 
 ```bash
-# Run Go & TypeScript tests via Bazel
-bazel test --test_output=errors //pkg/... //web:typecheck_test
+# Run Go, TypeScript, and Helm lint/template tests via Bazel
+bazel test --test_output=errors //pkg/... //web:typecheck_test //charts/...
+
+# Preview a release build (hermetic helm lint + package + dry-run push)
+bazel run //:publish -- 0.3.1 --dry-run
 
 # Build & publish linux/amd64 OCI image + Helm chart to GHCR
-./publish.sh 0.3.0
+bazel run //:publish -- 0.3.1
 ```

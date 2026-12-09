@@ -1,0 +1,37 @@
+load(
+    "@rules_helm//helm:defs.bzl",
+    "helm_lint_test",
+    "helm_package",
+    "helm_push",
+    "helm_template_test",
+)
+
+filegroup(
+    name = "chart_files",
+    srcs = glob(["**"], exclude = ["BUILD.bazel"]),
+    visibility = ["//visibility:public"],
+)
+
+helm_package(
+    name = "chart",
+    chart = "Chart.yaml",
+    templates = glob(["templates/**"]),
+    values = "values.yaml",
+    visibility = ["//visibility:public"],
+)
+
+helm_lint_test(
+    name = "lint_test",
+    chart = ":chart",
+)
+
+helm_template_test(
+    name = "template_test",
+    chart = ":chart",
+)
+
+helm_push(
+    name = "push",
+    package = ":chart",
+    registry_url = "oci://ghcr.io/llarco/charts",
+)
