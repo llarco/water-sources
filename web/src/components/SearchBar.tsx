@@ -1,15 +1,19 @@
 import React, { useEffect, useRef, useState } from "react";
-import { Building2, Loader2, MapPin, Search, X } from "lucide-react";
+import { Building2, Loader2, LocateFixed, MapPin, Search, X } from "lucide-react";
 import { fetchSuggestions } from "../api/water";
 import type { SuggestResponse } from "../types/water";
 
 interface SearchBarProps {
   value: string;
   loading: boolean;
+  locating?: boolean;
+  dropdownDirection?: "up" | "down";
+  compactPresets?: boolean;
   onChange: (v: string) => void;
   onSearchAddress: (address: string) => void;
   onSelectCoords: (lat: number, lon: number, label: string) => void;
   onSelectPWSID: (pwsid: string) => void;
+  onUseMyLocation?: () => void;
 }
 
 const PRESETS = [
@@ -22,7 +26,7 @@ const PRESETS = [
     address: "1 Dr Carlton B Goodlett Pl, San Francisco, CA 94102",
   },
   {
-    label: "Oakland (EBMUD)",
+    label: "Oakland",
     address: "1 Frank H Ogawa Plaza, Oakland, CA 94612",
   },
   {
@@ -42,10 +46,14 @@ const PRESETS = [
 export const SearchBar: React.FC<SearchBarProps> = ({
   value,
   loading,
+  locating = false,
+  dropdownDirection = "down",
+  compactPresets = false,
   onChange,
   onSearchAddress,
   onSelectCoords,
   onSelectPWSID,
+  onUseMyLocation,
 }) => {
   const [suggest, setSuggest] = useState<SuggestResponse | null>(null);
   const [open, setOpen] = useState(false);
@@ -78,7 +86,7 @@ export const SearchBar: React.FC<SearchBarProps> = ({
       } catch {
         setSuggest(null);
       }
-    }, 320);
+    }, 300);
   };
 
   const handleSubmit = (e: React.FormEvent) => {
@@ -89,100 +97,133 @@ export const SearchBar: React.FC<SearchBarProps> = ({
   };
 
   return (
-    <div ref={wrapRef} className="space-y-2.5">
-      <form onSubmit={handleSubmit} className="relative">
-        <div className="relative flex items-center">
-          <Search className="pointer-events-none absolute left-3.5 h-4 w-4 text-slate-400" />
-          <input
-            type="text"
-            value={value}
-            onChange={(e) => handleInputChange(e.target.value)}
-            onFocus={() => {
-              if (suggest && (suggest.suggestions.length > 0 || suggest.systems.length > 0)) {
-                setOpen(true);
-              }
-            }}
-            placeholder="Enter a Bay Area address or water system..."
-            className="w-full rounded-xl border border-slate-700/80 bg-slate-900/90 py-2.5 pl-10 pr-20 text-sm text-slate-100 placeholder-slate-400 shadow-inner outline-none transition focus:border-sky-400/80 focus:ring-2 focus:ring-sky-500/20"
-          />
-          {value && !loading && (
-            <button
-              type="button"
-              onClick={() => {
-                onChange("");
-                setSuggest(null);
-                setOpen(false);
+    <div ref={wrapRef} className="space-y-2">
+      <div className="flex items-center gap-1.5">
+        <form onSubmit={handleSubmit} className="relative flex-1">
+          <div className="relative flex items-center">
+            <Search className="pointer-events-none absolute left-3 h-4 w-4 text-slate-400" />
+            <input
+              type="text"
+              value={value}
+              onChange={(e) => handleInputChange(e.target.value)}
+              onFocus={() => {
+                if (suggest && (suggest.suggestions.length > 0 || suggest.systems.length > 0)) {
+                  setOpen(true);
+                }
               }}
-              aria-label="Clear search"
-              className="absolute right-14 rounded-md p-1 text-slate-400 hover:bg-slate-800 hover:text-slate-200"
+              placeholder="Enter Bay Area address..."
+              className="w-full rounded-xl border border-slate-700/80 bg-slate-900/90 py-2.5 pl-9 pr-20 text-base sm:text-sm text-slate-100 placeholder-slate-400 shadow-inner outline-none transition focus:border-sky-400/80 focus:ring-2 focus:ring-sky-500/20"
+            />
+            {value && !loading && (
+              <button
+                type="button"
+                onClick={() => {
+                  onChange("");
+                  setSuggest(null);
+                  setOpen(false);
+                }}
+                aria-label="Clear search"
+                className="absolute right-14 rounded-md p-1 text-slate-400 hover:bg-slate-800 hover:text-slate-200"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            )}
+            <button
+              type="submit"
+              disabled={loading || !value.trim()}
+              className="absolute right-1.5 inline-flex items-center gap-1 rounded-lg bg-sky-500 px-2.5 py-1.5 text-xs font-semibold text-slate-950 transition hover:bg-sky-400 disabled:cursor-not-allowed disabled:opacity-50"
             >
-              <X className="h-3.5 w-3.5" />
+              {loading ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : "Trace"}
             </button>
-          )}
-          <button
-            type="submit"
-            disabled={loading || !value.trim()}
-            className="absolute right-1.5 inline-flex items-center gap-1 rounded-lg bg-sky-500 px-3 py-1.5 text-xs font-semibold text-slate-950 transition hover:bg-sky-400 disabled:cursor-not-allowed disabled:opacity-50"
-          >
-            {loading ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : "Trace"}
-          </button>
-        </div>
-
-        {open && suggest && (suggest.systems.length > 0 || suggest.suggestions.length > 0) && (
-          <div className="absolute left-0 right-0 top-full z-50 mt-1.5 overflow-hidden rounded-xl border border-slate-700/80 bg-slate-900/95 shadow-2xl backdrop-blur-xl">
-            {suggest.systems.length > 0 && (
-              <div className="border-b border-slate-800 p-1.5">
-                <div className="px-2 py-1 text-[10px] font-semibold uppercase tracking-wider text-slate-400">
-                  Water Systems (SWRCB)
-                </div>
-                {suggest.systems.map((sys) => (
-                  <button
-                    key={sys.pwsid}
-                    type="button"
-                    onClick={() => {
-                      setOpen(false);
-                      onChange(sys.name);
-                      onSelectPWSID(sys.pwsid);
-                    }}
-                    className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-xs text-slate-200 hover:bg-slate-800"
-                  >
-                    <Building2 className="h-3.5 w-3.5 shrink-0 text-sky-400" />
-                    <span className="truncate font-medium">{sys.name}</span>
-                    <span className="ml-auto shrink-0 font-mono text-[10px] text-slate-400">
-                      {sys.pwsid}
-                    </span>
-                  </button>
-                ))}
-              </div>
-            )}
-            {suggest.suggestions.length > 0 && (
-              <div className="p-1.5">
-                <div className="px-2 py-1 text-[10px] font-semibold uppercase tracking-wider text-slate-400">
-                  Addresses
-                </div>
-                {suggest.suggestions.map((s, idx) => (
-                  <button
-                    key={idx}
-                    type="button"
-                    onClick={() => {
-                      setOpen(false);
-                      onChange(s.label);
-                      onSelectCoords(s.lat, s.lon, s.label);
-                    }}
-                    className="flex w-full items-start gap-2 rounded-lg px-2 py-1.5 text-left text-xs text-slate-200 hover:bg-slate-800"
-                  >
-                    <MapPin className="mt-0.5 h-3.5 w-3.5 shrink-0 text-rose-400" />
-                    <span className="line-clamp-2">{s.label}</span>
-                  </button>
-                ))}
-              </div>
-            )}
           </div>
-        )}
-      </form>
 
-      <div className="flex flex-wrap items-center gap-1.5">
-        <span className="text-[11px] font-medium text-slate-400">Try:</span>
+          {open && suggest && (suggest.systems.length > 0 || suggest.suggestions.length > 0) && (
+            <div
+              className={`absolute left-0 right-0 z-50 overflow-hidden rounded-xl border border-slate-700/80 bg-slate-900/95 shadow-2xl backdrop-blur-xl ${
+                dropdownDirection === "up" ? "bottom-full mb-1.5" : "top-full mt-1.5"
+              }`}
+            >
+              {suggest.suggestions.length > 0 && (
+                <div className="p-1.5">
+                  <div className="px-2 py-1 text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+                    Addresses
+                  </div>
+                  {suggest.suggestions.map((s, idx) => (
+                    <button
+                      key={idx}
+                      type="button"
+                      onClick={() => {
+                        setOpen(false);
+                        onChange(s.label);
+                        onSelectCoords(s.lat, s.lon, s.label);
+                      }}
+                      className="flex w-full items-start gap-2 rounded-lg px-2 py-1.5 text-left text-xs text-slate-200 hover:bg-slate-800"
+                    >
+                      <MapPin className="mt-0.5 h-3.5 w-3.5 shrink-0 text-rose-400" />
+                      <span className="line-clamp-2">{s.label}</span>
+                    </button>
+                  ))}
+                </div>
+              )}
+              {suggest.systems.length > 0 && (
+                <div className="border-t border-slate-800 p-1.5">
+                  <div className="px-2 py-1 text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+                    Water Systems (SWRCB)
+                  </div>
+                  {suggest.systems.map((sys) => (
+                    <button
+                      key={sys.pwsid}
+                      type="button"
+                      onClick={() => {
+                        setOpen(false);
+                        onChange(sys.name);
+                        onSelectPWSID(sys.pwsid);
+                      }}
+                      className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-xs text-slate-200 hover:bg-slate-800"
+                    >
+                      <Building2 className="h-3.5 w-3.5 shrink-0 text-sky-400" />
+                      <span className="truncate font-medium">{sys.name}</span>
+                      <span className="ml-auto shrink-0 font-mono text-[10px] text-slate-400">
+                        {sys.pwsid}
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+        </form>
+
+        {onUseMyLocation && (
+          <button
+            type="button"
+            disabled={loading || locating}
+            onClick={() => {
+              setOpen(false);
+              onUseMyLocation();
+            }}
+            title="Use my current location"
+            aria-label="Use my current location"
+            className="inline-flex h-[42px] shrink-0 items-center justify-center gap-1.5 rounded-xl border border-sky-500/40 bg-sky-500/15 px-3 text-xs font-semibold text-sky-200 transition hover:bg-sky-500/25 disabled:opacity-50"
+          >
+            {locating ? (
+              <Loader2 className="h-4 w-4 animate-spin text-sky-300" />
+            ) : (
+              <LocateFixed className="h-4 w-4 text-sky-300" />
+            )}
+            <span className="hidden sm:inline">Locate</span>
+          </button>
+        )}
+      </div>
+
+      <div
+        className={
+          compactPresets
+            ? "no-scrollbar flex items-center gap-1.5 overflow-x-auto pb-0.5"
+            : "flex flex-wrap items-center gap-1.5"
+        }
+      >
+        <span className="shrink-0 text-[11px] font-medium text-slate-400">Try:</span>
         {PRESETS.map((p) => (
           <button
             key={p.label}
@@ -193,7 +234,7 @@ export const SearchBar: React.FC<SearchBarProps> = ({
               setOpen(false);
               onSearchAddress(p.address);
             }}
-            className="rounded-full border border-slate-700/70 bg-slate-800/70 px-2.5 py-0.5 text-[11px] font-medium text-slate-300 transition hover:border-sky-400/60 hover:bg-sky-500/15 hover:text-sky-200 disabled:opacity-50"
+            className="shrink-0 rounded-full border border-slate-700/70 bg-slate-800/70 px-2.5 py-0.5 text-[11px] font-medium text-slate-300 transition hover:border-sky-400/60 hover:bg-sky-500/15 hover:text-sky-200 disabled:opacity-50"
           >
             {p.label}
           </button>

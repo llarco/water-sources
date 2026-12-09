@@ -19,6 +19,8 @@ const LAYER_ITEMS: { key: keyof LayerVisibility; label: string; color: string }[
   { key: "backgroundCanals", label: "Other Bay Area Canals", color: "bg-slate-400" },
 ];
 
+const BASEMAPS: BasemapId[] = ["dark", "vector", "terrain", "satellite"];
+
 export const LayerControls: React.FC<LayerControlsProps> = ({
   basemap,
   layers,
@@ -29,44 +31,68 @@ export const LayerControls: React.FC<LayerControlsProps> = ({
 
   return (
     <div className="flex flex-col items-end gap-2">
-      {/* Basemap switcher pill */}
+      {/* Desktop: full basemap switcher + Layers toggle; Mobile: compact single button */}
       <div className="flex items-center gap-1 rounded-xl border border-slate-700/80 bg-slate-950/88 p-1 shadow-xl backdrop-blur-xl">
-        <MapIcon className="mx-1.5 h-3.5 w-3.5 text-slate-400" />
-        {(["dark", "vector", "terrain", "satellite"] as BasemapId[]).map((id) => (
-          <button
-            key={id}
-            type="button"
-            onClick={() => onBasemapChange(id)}
-            className={`rounded-lg px-2.5 py-1 text-[11px] font-medium capitalize transition ${
-              basemap === id
-                ? "bg-sky-500 text-slate-950 font-semibold"
-                : "text-slate-300 hover:bg-slate-800 hover:text-white"
-            }`}
-          >
-            {id}
-          </button>
-        ))}
+        <MapIcon className="mx-1.5 hidden h-3.5 w-3.5 text-slate-400 md:block" />
+        <div className="hidden items-center gap-1 md:flex">
+          {BASEMAPS.map((id) => (
+            <button
+              key={id}
+              type="button"
+              onClick={() => onBasemapChange(id)}
+              className={`rounded-lg px-2.5 py-1 text-[11px] font-medium capitalize transition ${
+                basemap === id
+                  ? "bg-sky-500 text-slate-950 font-semibold"
+                  : "text-slate-300 hover:bg-slate-800 hover:text-white"
+              }`}
+            >
+              {id}
+            </button>
+          ))}
+        </div>
         <button
           type="button"
           onClick={() => setOpen((v) => !v)}
-          className={`ml-1 inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-medium transition ${
+          className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px] font-medium transition md:ml-1 ${
             open
               ? "border-sky-400/60 bg-sky-500/20 text-sky-200"
-              : "border-slate-700 bg-slate-900 text-slate-300 hover:bg-slate-800"
+              : "border-slate-700 bg-slate-900 text-slate-200 hover:bg-slate-800"
           }`}
         >
           <Layers className="h-3.5 w-3.5" />
-          Layers
+          <span>Map</span>
         </button>
       </div>
 
-      {/* Expandable Legend & Toggles */}
+      {/* Expandable Basemap (mobile) + Legend & Layer Toggles */}
       {open && (
-        <div className="w-60 rounded-2xl border border-slate-700/80 bg-slate-950/92 p-3 shadow-2xl backdrop-blur-xl">
+        <div className="w-64 rounded-2xl border border-slate-700/80 bg-slate-950/94 p-3 shadow-2xl backdrop-blur-xl">
+          <div className="mb-3 md:hidden">
+            <div className="mb-1.5 text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+              Map Style
+            </div>
+            <div className="grid grid-cols-4 gap-1 rounded-xl bg-slate-900 p-1">
+              {BASEMAPS.map((id) => (
+                <button
+                  key={id}
+                  type="button"
+                  onClick={() => onBasemapChange(id)}
+                  className={`rounded-lg py-1 text-[11px] font-medium capitalize transition ${
+                    basemap === id
+                      ? "bg-sky-500 text-slate-950 font-semibold"
+                      : "text-slate-300 hover:bg-slate-800"
+                  }`}
+                >
+                  {id}
+                </button>
+              ))}
+            </div>
+          </div>
+
           <div className="mb-2 text-[10px] font-semibold uppercase tracking-wider text-slate-400">
             Map Layers & Legend
           </div>
-          <div className="space-y-1.5">
+          <div className="space-y-1">
             {LAYER_ITEMS.map((item) => (
               <label
                 key={item.key}
@@ -86,7 +112,7 @@ export const LayerControls: React.FC<LayerControlsProps> = ({
             ))}
           </div>
           <div className="mt-2.5 border-t border-slate-800 pt-2 text-[10px] text-slate-400">
-            Tip: Right-click anywhere on the map to trace that spot&apos;s water supply.
+            Tap any marker, aqueduct, or service area to inspect.
           </div>
         </div>
       )}

@@ -1,12 +1,14 @@
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   AlertCircle,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
   Database,
   Droplets,
   Home,
   Loader2,
+  LocateFixed,
   RefreshCw,
 } from "lucide-react";
 import {
@@ -17,6 +19,7 @@ import {
   lookupPWSID,
 } from "./api/water";
 import { FeatureDetailCard } from "./components/FeatureDetailCard";
+import { HighLevelFlowCard } from "./components/HighLevelFlowCard";
 import { LayerControls } from "./components/LayerControls";
 import { SearchBar } from "./components/SearchBar";
 import { SupplyChainPanel } from "./components/SupplyChainPanel";
@@ -30,15 +33,26 @@ import type {
   StatusResponse,
 } from "./types/water";
 
+function isInBayArea(lat: number, lon: number): boolean {
+  return lat >= 36.85 && lat <= 38.95 && lon >= -123.6 && lon <= -121.15;
+}
+
 export const App: React.FC = () => {
   const [queryText, setQueryText] = useState("");
   const [loading, setLoading] = useState(false);
+  const [locating, setLocating] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [status, setStatus] = useState<StatusResponse | null>(null);
   const [overview, setOverview] = useState<OverviewResponse | null>(null);
   const [lookup, setLookup] = useState<LookupResponse | null>(null);
   const [selectedItem, setSelectedItem] = useState<SelectedMapItem | null>(null);
+  const [userLocation, setUserLocation] = useState<{ lat: number; lon: number } | null>(null);
+
+  // Desktop sidebar state
   const [sidebarOpen, setSidebarOpen] = useState(true);
+  // Mobile bottom sheet state: "search" (initial or changing address), "summary" (compact high-level flow), "detail" (expanded)
+  const [mobileSheet, setMobileSheet] = useState<"search" | "summary" | "detail">("search");
+
   const [basemap, setBasemap] = useState<BasemapId>("dark");
   const [layers, setLayers] = useState<LayerVisibility>({
     serviceBoundaries: true,
@@ -56,6 +70,7 @@ export const App: React.FC = () => {
     seq: number;
   } | null>(null);
   const [fitBoundsSeq, setFitBoundsSeq] = useState(0);
+  const geoAttemptedRef = useRef(false);
 
   const loadInitialData = useCallback(async () => {
     try {
@@ -71,7 +86,6 @@ export const App: React.FC = () => {
     loadInitialData();
   }, [loadInitialData]);
 
-  // If initial Bay Area ingestion is running on first boot, poll every 4s until complete.
   useEffect(() => {
     if (!status?.ingestRunning) return;
     const id = window.setInterval(async () => {
@@ -89,6 +103,12 @@ export const App: React.FC = () => {
     return () => window.clearInterval(id);
   }, [status?.ingestRunning]);
 
+  const handleFlyTo = useCallback((lat: number, lon: number, zoom?: number) => {
+    setFlyToTarget({ lat, lon, zoom, seq: Date.now() });
+    // On mobile, collapse expanded detail sheet so the user sees the map fly to the feature
+    setMobileSheet((prev) => (prev === "detail" ? "summary" : prev));
+  }, []);
+
   const runSearchAddress = useCallback(async (address: string) => {
     setLoading(true);
     setError(null);
@@ -97,6 +117,7 @@ export const App: React.FC = () => {
       const res = await lookupAddress(address);
       setLookup(res);
       setSidebarOpen(true);
+      setMobileSheet("summary");
       const url = new URL(window.location.href);
       url.searchParams.set("address", address);
       window.history.replaceState({}, "", url.toString());
@@ -116,6 +137,7 @@ export const App: React.FC = () => {
       setLookup(res);
       setQueryText(res.query.matchedAddress);
       setSidebarOpen(true);
+      setMobileSheet("summary");
     } catch (err) {
       setError(err instanceof Error ? err.message : "Location lookup failed");
     } finally {
@@ -131,6 +153,7 @@ export const App: React.FC = () => {
       const res = await lookupPWSID(pwsid);
       setLookup(res);
       setSidebarOpen(true);
+      setMobileSheet("summary");
     } catch (err) {
       setError(err instanceof Error ? err.message : "System lookup failed");
     } finally {
@@ -138,26 +161,89 @@ export const App: React.FC = () => {
     }
   }, []);
 
-  // Support shareable ?address=... URL query parameter
+  const requestUserLocation = useCallback(
+    (interactive: boolean) => {
+      if (!("geolocation" in navigator)) {
+        if (interactive) {
+          setError("Geolocation is not supported by your browser. Enter an address below.");
+        }
+        return;
+      }
+      setLocating(true);
+      if (interactive) setError(null);
+
+      navigator.geolocation.getCurrentPosition(
+        (pos) => {
+          const lat = pos.coords.latitude;
+          const lon = pos.coords.longitude;
+          setLocating(false);
+          setUserLocation({ lat, lon });
+          setFlyToTarget({ lat, lon, zoom: 11.5, seq: Date.now() });
+
+          if (isInBayArea(lat, lon)) {
+            runSearchCoords(lat, lon);
+          } else if (interactive) {
+            setError(
+              "Detected your location outside the 9 Bay Area counties. Try entering a Bay Area address below.",
+            );
+          }
+        },
+        (geoErr) => {
+          setLocating(false);
+          if (interactive) {
+            if (!window.isSecureContext) {
+              setError(
+                "Location detection requires HTTPS in your browser. Enter a Bay Area address below.",
+              );
+            } else if (geoErr.code === geoErr.PERMISSION_DENIED) {
+              setError("Location permission was denied. Enter a Bay Area address below.");
+            } else {
+              setError("Could not detect your location. Enter a Bay Area address below.");
+            }
+          }
+        },
+        {
+          enableHighAccuracy: false,
+          timeout: 7000,
+          maximumAge: 300_000,
+        },
+      );
+    },
+    [runSearchCoords],
+  );
+
+  // On initial mount: check ?address=... param, otherwise attempt silent auto-location
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     const initialAddr = params.get("address");
     if (initialAddr) {
       setQueryText(initialAddr);
       runSearchAddress(initialAddr);
+      return;
     }
-  }, [runSearchAddress]);
-
-  const handleFlyTo = useCallback((lat: number, lon: number, zoom?: number) => {
-    setFlyToTarget({ lat, lon, zoom, seq: Date.now() });
-  }, []);
+    if (!geoAttemptedRef.current) {
+      geoAttemptedRef.current = true;
+      requestUserLocation(false);
+    }
+  }, [runSearchAddress, requestUserLocation]);
 
   const handleToggleLayer = useCallback((key: keyof LayerVisibility) => {
     setLayers((prev) => ({ ...prev, [key]: !prev[key] }));
   }, []);
 
+  const handleReset = useCallback(() => {
+    setLookup(null);
+    setSelectedItem(null);
+    setQueryText("");
+    setError(null);
+    setMobileSheet("search");
+    const url = new URL(window.location.href);
+    url.searchParams.delete("address");
+    window.history.replaceState({}, "", url.toString());
+  }, []);
+
   return (
-    <div className="relative h-screen w-screen overflow-hidden bg-[#090d16]">
+    <div className="relative h-[100dvh] w-screen overflow-hidden bg-[#090d16]">
       {/* Full-bleed MapLibre GL JS Map */}
       <WaterMap
         basemap={basemap}
@@ -165,6 +251,7 @@ export const App: React.FC = () => {
         overview={overview}
         lookup={lookup}
         selectedItem={selectedItem}
+        userLocation={userLocation}
         flyToTarget={flyToTarget}
         fitBoundsSeq={fitBoundsSeq}
         onSelectItem={setSelectedItem}
@@ -172,8 +259,37 @@ export const App: React.FC = () => {
         onSelectPWSID={runSearchPWSID}
       />
 
-      {/* Top-right Map Basemap & Layer Controls */}
-      <div className="pointer-events-auto absolute right-3 top-3 z-20">
+      {/* Mobile Top Floating Bar (compact pill on left + Map button on right) */}
+      <div className="pointer-events-none safe-top absolute inset-x-3 top-0 z-20 flex items-start justify-between gap-2 lg:hidden">
+        <div className="pointer-events-auto flex items-center gap-2 rounded-xl border border-slate-700/80 bg-slate-950/88 px-2.5 py-1.5 shadow-xl backdrop-blur-xl">
+          <div className="flex h-6 w-6 items-center justify-center rounded-lg border border-sky-500/35 bg-sky-500/15 text-sky-400">
+            <Droplets className="h-3.5 w-3.5" />
+          </div>
+          <div className="leading-tight">
+            <div className="text-xs font-bold text-white">Water Sources</div>
+            <div className="text-[9px] text-sky-300/90">Bay Area, CA</div>
+          </div>
+          <a
+            href="/"
+            title="Homelab Portal"
+            className="ml-1 rounded-lg p-1 text-slate-400 hover:bg-slate-800 hover:text-white"
+          >
+            <Home className="h-3.5 w-3.5" />
+          </a>
+        </div>
+
+        <div className="pointer-events-auto">
+          <LayerControls
+            basemap={basemap}
+            layers={layers}
+            onBasemapChange={setBasemap}
+            onToggleLayer={handleToggleLayer}
+          />
+        </div>
+      </div>
+
+      {/* Desktop Top-Right Map Basemap & Layer Controls */}
+      <div className="pointer-events-auto absolute right-3 top-3 z-20 hidden lg:block">
         <LayerControls
           basemap={basemap}
           layers={layers}
@@ -182,12 +298,12 @@ export const App: React.FC = () => {
         />
       </div>
 
-      {/* Sidebar Collapse/Expand Toggle (when closed) */}
+      {/* Desktop Sidebar Expand Toggle (when collapsed) */}
       {!sidebarOpen && (
         <button
           type="button"
           onClick={() => setSidebarOpen(true)}
-          className="absolute left-3 top-3 z-30 inline-flex items-center gap-2 rounded-xl border border-slate-700/80 bg-slate-950/90 px-3 py-2 text-xs font-semibold text-white shadow-xl backdrop-blur-xl hover:bg-slate-900"
+          className="absolute left-3 top-3 z-30 hidden items-center gap-2 rounded-xl border border-slate-700/80 bg-slate-950/90 px-3 py-2 text-xs font-semibold text-white shadow-xl backdrop-blur-xl hover:bg-slate-900 lg:inline-flex"
         >
           <Droplets className="h-4 w-4 text-sky-400" />
           <span>Water Sources</span>
@@ -195,10 +311,9 @@ export const App: React.FC = () => {
         </button>
       )}
 
-      {/* Left Glassmorphic Explorer Panel */}
+      {/* ==================== DESKTOP LEFT EXPLORER PANEL (lg+) ==================== */}
       {sidebarOpen && (
-        <aside className="pointer-events-auto absolute bottom-3 left-3 top-3 z-30 flex w-[calc(100vw-1.5rem)] max-w-[420px] flex-col overflow-hidden rounded-2xl border border-slate-700/75 bg-[#0b1120]/90 shadow-2xl backdrop-blur-xl">
-          {/* Header */}
+        <aside className="pointer-events-auto absolute bottom-3 left-3 top-3 z-30 hidden w-[420px] flex-col overflow-hidden rounded-2xl border border-slate-700/75 bg-[#0b1120]/90 shadow-2xl backdrop-blur-xl lg:flex">
           <div className="flex items-center justify-between border-b border-slate-800/90 px-4 py-3">
             <div className="flex items-center gap-2.5">
               <div className="flex h-8 w-8 items-center justify-center rounded-xl border border-sky-500/35 bg-sky-500/15 text-sky-400">
@@ -206,16 +321,12 @@ export const App: React.FC = () => {
               </div>
               <div>
                 <div className="flex items-center gap-1.5">
-                  <h1 className="text-sm font-bold tracking-tight text-white">
-                    Water Sources
-                  </h1>
+                  <h1 className="text-sm font-bold tracking-tight text-white">Water Sources</h1>
                   <span className="rounded-full border border-sky-500/30 bg-sky-500/10 px-1.5 py-0.5 text-[10px] font-semibold text-sky-300">
                     Bay Area, CA
                   </span>
                 </div>
-                <p className="text-[11px] text-slate-400">
-                  SWRCB · SDWIS · Aqueducts & Treatment
-                </p>
+                <p className="text-[11px] text-slate-400">SWRCB · SDWIS · Aqueducts & Treatment</p>
               </div>
             </div>
             <div className="flex items-center gap-1">
@@ -237,19 +348,20 @@ export const App: React.FC = () => {
             </div>
           </div>
 
-          {/* Search Bar */}
           <div className="border-b border-slate-800/80 px-4 py-3">
             <SearchBar
               value={queryText}
               loading={loading}
+              locating={locating}
+              dropdownDirection="down"
               onChange={setQueryText}
               onSearchAddress={runSearchAddress}
               onSelectCoords={runSearchCoords}
               onSelectPWSID={runSearchPWSID}
+              onUseMyLocation={() => requestUserLocation(true)}
             />
           </div>
 
-          {/* Scrollable Body */}
           <div className="water-scroll flex-1 overflow-y-auto px-4 py-3">
             {status?.ingestRunning && (
               <div className="mb-3 flex items-center gap-2.5 rounded-xl border border-sky-500/35 bg-sky-500/10 p-3 text-xs text-sky-200">
@@ -283,9 +395,9 @@ export const App: React.FC = () => {
                     Where does your tap water come from?
                   </h2>
                   <p className="mt-1.5 text-xs leading-relaxed text-slate-300">
-                    Enter any Bay Area address above — or click a service area on the map — to
-                    trace the full journey from Sierra Nevada snowmelt, rivers, creeks, and aquifers
-                    through aqueducts, regional wholesalers, and water treatment plants to your tap.
+                    Enter any Bay Area address above, share your location, or click a service area
+                    on the map to trace the full journey from Sierra snowmelt, rivers, creeks, and
+                    aquifers through aqueducts and treatment plants to your tap.
                   </p>
                   <div className="mt-3 grid grid-cols-2 gap-2 text-[11px]">
                     <div className="rounded-xl bg-slate-950/60 p-2.5">
@@ -324,20 +436,17 @@ export const App: React.FC = () => {
                     <li>• California SWRCB System Area Boundary Layer (SABL)</li>
                     <li>• SWRCB Drinking Water Watch & EPA SDWIS Facilities/Treatments</li>
                     <li>• SWRCB Electronic Annual Reports (EAR) & SAFER Risk Status</li>
-                    <li>• Agency Consumer Confidence Reports (Presidio, SFPUC, EBMUD, Valley Water, Marin, CCWD)</li>
+                    <li>• Public CCRs (Presidio, SFPUC, EBMUD, Valley Water, Marin, CCWD)</li>
                   </ul>
                 </div>
               </div>
             )}
           </div>
 
-          {/* Footer status strip */}
           <div className="flex items-center justify-between border-t border-slate-800/90 px-4 py-2 text-[10px] text-slate-400">
             <span className="flex items-center gap-1.5">
               <span
-                className={`h-2 w-2 rounded-full ${
-                  status?.ok ? "bg-emerald-400" : "bg-amber-400"
-                }`}
+                className={`h-2 w-2 rounded-full ${status?.ok ? "bg-emerald-400" : "bg-amber-400"}`}
               />
               {status?.counts.serviceBoundaries
                 ? `PostGIS · ${status.counts.serviceBoundaries} Bay Area boundaries`
@@ -346,14 +455,7 @@ export const App: React.FC = () => {
             {lookup && (
               <button
                 type="button"
-                onClick={() => {
-                  setLookup(null);
-                  setSelectedItem(null);
-                  setQueryText("");
-                  const url = new URL(window.location.href);
-                  url.searchParams.delete("address");
-                  window.history.replaceState({}, "", url.toString());
-                }}
+                onClick={handleReset}
                 className="inline-flex items-center gap-1 text-slate-300 hover:text-white"
               >
                 <RefreshCw className="h-3 w-3" />
@@ -364,9 +466,149 @@ export const App: React.FC = () => {
         </aside>
       )}
 
-      {/* Selected Map Feature / Aqueduct Inspector Card (Bottom Right) */}
+      {/* ==================== MOBILE BOTTOM SHEET (< lg) ==================== */}
+      <section className="pointer-events-none fixed inset-x-0 bottom-0 z-30 flex flex-col justify-end lg:hidden">
+        <div
+          className={`pointer-events-auto flex flex-col rounded-t-3xl border-t border-slate-700/80 bg-[#0b1120]/94 shadow-[0_-12px_40px_rgba(0,0,0,0.65)] backdrop-blur-xl transition-all duration-300 ${
+            mobileSheet === "detail" ? "max-h-[84dvh]" : "max-h-[48dvh]"
+          }`}
+        >
+          {/* Tap handle bar */}
+          <button
+            type="button"
+            onClick={() => {
+              if (!lookup) return;
+              setMobileSheet((s) => (s === "detail" ? "summary" : "detail"));
+            }}
+            aria-label="Toggle details sheet"
+            className="flex w-full items-center justify-center pb-1.5 pt-2.5"
+          >
+            <span className="h-1 w-10 rounded-full bg-slate-600/80" />
+          </button>
+
+          {/* STATE 1: Initial / Change Address Bottom Box */}
+          {(!lookup || mobileSheet === "search") && (
+            <div className="safe-bottom space-y-2.5 px-4 pb-3 pt-1">
+              <div className="flex items-center justify-between">
+                <h2 className="text-xs font-bold text-white">
+                  {lookup ? "Search another address" : "Find where your water comes from"}
+                </h2>
+                {lookup ? (
+                  <button
+                    type="button"
+                    onClick={() => setMobileSheet("summary")}
+                    className="text-[11px] font-semibold text-sky-400"
+                  >
+                    Back to Result
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    disabled={locating || loading}
+                    onClick={() => requestUserLocation(true)}
+                    className="inline-flex items-center gap-1 text-[11px] font-semibold text-sky-300 disabled:opacity-50"
+                  >
+                    {locating ? (
+                      <Loader2 className="h-3 w-3 animate-spin" />
+                    ) : (
+                      <LocateFixed className="h-3 w-3" />
+                    )}
+                    {locating ? "Locating…" : "Use My Location"}
+                  </button>
+                )}
+              </div>
+
+              {error && (
+                <div className="flex items-start gap-2 rounded-xl border border-rose-500/35 bg-rose-500/10 px-2.5 py-2 text-[11px] text-rose-200">
+                  <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-rose-400" />
+                  <span>{error}</span>
+                </div>
+              )}
+
+              <SearchBar
+                value={queryText}
+                loading={loading}
+                locating={locating}
+                dropdownDirection="up"
+                compactPresets={true}
+                onChange={setQueryText}
+                onSearchAddress={runSearchAddress}
+                onSelectCoords={runSearchCoords}
+                onSelectPWSID={runSearchPWSID}
+                onUseMyLocation={() => requestUserLocation(true)}
+              />
+            </div>
+          )}
+
+          {/* STATE 2: Compact High-Level Flow Summary (Map stays prominently visible!) */}
+          {lookup && mobileSheet === "summary" && (
+            <div className="safe-bottom px-4 pb-3 pt-1">
+              {error && (
+                <div className="mb-2 flex items-start gap-2 rounded-xl border border-rose-500/35 bg-rose-500/10 px-2.5 py-1.5 text-[11px] text-rose-200">
+                  <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-rose-400" />
+                  <span>{error}</span>
+                </div>
+              )}
+              <HighLevelFlowCard
+                lookup={lookup}
+                onExpand={() => setMobileSheet("detail")}
+                onChangeAddress={() => setMobileSheet("search")}
+                onFitFullRoute={() => setFitBoundsSeq((s) => s + 1)}
+              />
+            </div>
+          )}
+
+          {/* STATE 3: Expanded Full Details Sheet */}
+          {lookup && mobileSheet === "detail" && (
+            <>
+              <div className="flex items-center justify-between border-b border-slate-800/90 px-4 pb-2.5 pt-0.5">
+                <div>
+                  <div className="text-xs font-bold text-white">Full Supply Chain & Reports</div>
+                  <div className="text-[10px] text-slate-400">
+                    Tap Locate on any plant or reservoir to view on map
+                  </div>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setMobileSheet("search")}
+                    className="rounded-lg border border-slate-700 bg-slate-800 px-2 py-1 text-[11px] font-medium text-slate-200"
+                  >
+                    New Search
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setMobileSheet("summary")}
+                    className="inline-flex items-center gap-1 rounded-lg bg-sky-500/15 border border-sky-500/40 px-2.5 py-1 text-[11px] font-semibold text-sky-200"
+                  >
+                    <ChevronDown className="h-3.5 w-3.5" />
+                    Map
+                  </button>
+                </div>
+              </div>
+              <div className="water-scroll safe-bottom flex-1 overflow-y-auto px-4 py-3">
+                <SupplyChainPanel
+                  lookup={lookup}
+                  onSelectPWSID={runSearchPWSID}
+                  onFlyTo={handleFlyTo}
+                  onSelectItem={(item) => {
+                    setSelectedItem(item);
+                    setMobileSheet("summary");
+                  }}
+                  onFitSupplyChain={() => {
+                    setFitBoundsSeq((s) => s + 1);
+                    setMobileSheet("summary");
+                  }}
+                />
+              </div>
+            </>
+          )}
+        </div>
+      </section>
+
+      {/* Selected Map Feature / Aqueduct Inspector Card */}
       {selectedItem && (
-        <div className="pointer-events-auto absolute bottom-10 right-3 z-30 w-[calc(100vw-1.5rem)] max-w-md">
+        <div className="pointer-events-auto absolute bottom-[230px] left-3 right-3 z-40 mx-auto max-w-md lg:bottom-10 lg:left-auto lg:right-3 lg:mx-0">
           <FeatureDetailCard
             item={selectedItem}
             onClose={() => setSelectedItem(null)}

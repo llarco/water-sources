@@ -298,15 +298,21 @@ func (s *Server) handleLookup(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		label := address
+		geocoderName := "Map Pin"
 		if label == "" {
-			label = fmt.Sprintf("%.5f, %.5f", lat, lon)
+			if rev := s.geocoder.ReverseGeocode(ctx, lat, lon); rev != "" {
+				label = rev
+				geocoderName = "GPS / Reverse Geocode"
+			} else {
+				label = fmt.Sprintf("%.5f, %.5f", lat, lon)
+			}
 		}
 		q = QueryLocation{
 			Input:          label,
 			MatchedAddress: label,
 			Lat:            lat,
 			Lon:            lon,
-			Geocoder:       "Map Pin",
+			Geocoder:       geocoderName,
 		}
 	} else if address != "" {
 		res, err := s.geocoder.Geocode(ctx, address)

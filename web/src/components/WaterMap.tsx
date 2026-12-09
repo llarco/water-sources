@@ -15,6 +15,7 @@ interface WaterMapProps {
   overview: OverviewResponse | null;
   lookup: LookupResponse | null;
   selectedItem: SelectedMapItem | null;
+  userLocation: { lat: number; lon: number } | null;
   flyToTarget: { lat: number; lon: number; zoom?: number; seq: number } | null;
   fitBoundsSeq: number;
   onSelectItem: (item: SelectedMapItem | null) => void;
@@ -164,6 +165,7 @@ export const WaterMap: React.FC<WaterMapProps> = ({
   overview,
   lookup,
   selectedItem,
+  userLocation,
   flyToTarget,
   fitBoundsSeq,
   onSelectItem,
@@ -173,14 +175,15 @@ export const WaterMap: React.FC<WaterMapProps> = ({
   const containerRef = useRef<HTMLDivElement>(null);
   const mapRef = useRef<maplibregl.Map | null>(null);
   const addressMarkerRef = useRef<maplibregl.Marker | null>(null);
+  const userMarkerRef = useRef<maplibregl.Marker | null>(null);
   const animFrameRef = useRef<number | null>(null);
   const styleLoadedRef = useRef(false);
 
   const callbacksRef = useRef({ onSelectItem, onMapClickLookup, onSelectPWSID });
   callbacksRef.current = { onSelectItem, onMapClickLookup, onSelectPWSID };
 
-  const dataRef = useRef({ overview, lookup, layers, selectedItem });
-  dataRef.current = { overview, lookup, layers, selectedItem };
+  const dataRef = useRef({ overview, lookup, layers, selectedItem, userLocation });
+  dataRef.current = { overview, lookup, layers, selectedItem, userLocation };
 
   const syncDataToMap = () => {
     const map = mapRef.current;
@@ -213,6 +216,24 @@ export const WaterMap: React.FC<WaterMapProps> = ({
     setSrc("background-canals", bgCanalsFC);
     setSrc("aqueducts", aqueductsFC);
     setSrc("water-features", featuresFC);
+
+    // User GPS blue dot (when location detected and not duplicating the lookup pin)
+    if (userMarkerRef.current) {
+      userMarkerRef.current.remove();
+      userMarkerRef.current = null;
+    }
+    const ul = dataRef.current.userLocation;
+    if (ul && !lk) {
+      const uEl = document.createElement("div");
+      uEl.className = "relative flex items-center justify-center";
+      uEl.innerHTML = `
+        <span class="address-pulse-ring absolute h-7 w-7 rounded-full bg-sky-400/50"></span>
+        <span class="relative flex h-3.5 w-3.5 rounded-full border-2 border-white bg-sky-500 shadow-lg"></span>
+      `;
+      userMarkerRef.current = new maplibregl.Marker({ element: uEl })
+        .setLngLat([ul.lon, ul.lat])
+        .addTo(map);
+    }
 
     // Address pin marker
     if (addressMarkerRef.current) {
@@ -598,19 +619,20 @@ export const WaterMap: React.FC<WaterMapProps> = ({
     animFrameRef.current = requestAnimationFrame(animate);
   };
 
-  // Initialize MapLibre once
+  // Initialize MapLibre once (centered on Bay Area by default)
   useEffect(() => {
     if (!containerRef.current || mapRef.current) return;
+    const isDesktop = window.innerWidth >= 1024;
     const map = new maplibregl.Map({
       container: containerRef.current,
       style: buildBasemapStyle(basemap),
-      center: [-121.45, 37.82],
-      zoom: 7.4,
+      center: isDesktop ? [-121.65, 37.82] : [-122.15, 37.75],
+      zoom: isDesktop ? 7.6 : 8.2,
       minZoom: 5,
       maxZoom: 17,
       attributionControl: { compact: true },
     });
-    map.addControl(new maplibregl.NavigationControl({ showCompass: false }), "bottom-right");
+    map.addControl(new maplibregl.NavigationControl({ showCompass: false }), "top-right");
 
     map.on("style.load", () => {
       styleLoadedRef.current = true;
@@ -622,6 +644,7 @@ export const WaterMap: React.FC<WaterMapProps> = ({
     return () => {
       if (animFrameRef.current) cancelAnimationFrame(animFrameRef.current);
       if (addressMarkerRef.current) addressMarkerRef.current.remove();
+      if (userMarkerRef.current) userMarkerRef.current.remove();
       map.remove();
       mapRef.current = null;
       styleLoadedRef.current = false;
@@ -639,11 +662,11 @@ export const WaterMap: React.FC<WaterMapProps> = ({
     map.setStyle(buildBasemapStyle(basemap));
   }, [basemap]);
 
-  // Sync GeoJSON data & visibility whenever overview / lookup / layers change
+  // Sync GeoJSON data & visibility whenever overview / lookup / layers / userLocation change
   useEffect(() => {
     syncDataToMap();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [overview, lookup, layers]);
+  }, [overview, lookup, layers, userLocation]);
 
   // Auto fit bounds when a new lookup arrives or fitBounds button is pressed
   useEffect(() => {
@@ -657,14 +680,11 @@ export const WaterMap: React.FC<WaterMapProps> = ({
         [maxLon, maxLat],
       ],
       {
-        padding: {
-          top: 70,
-          bottom: 70,
-          left: isDesktop ? 440 : 40,
-          right: 60,
-        },
+        padding: isDesktop
+          ? { top: 70, bottom: 70, left: 450, right: 60 }
+          : { top: 72, bottom: Math.round(window.innerHeight * 0.42), left: 28, right: 28 },
         maxZoom: 12.5,
-        duration: 1100,
+        duration: 1000,
       },
     );
   }, [lookup, fitBoundsSeq]);
@@ -677,7 +697,9 @@ export const WaterMap: React.FC<WaterMapProps> = ({
     map.flyTo({
       center: [flyToTarget.lon, flyToTarget.lat],
       zoom: flyToTarget.zoom ?? 12.2,
-      padding: { left: isDesktop ? 400 : 0, top: 40, right: 40, bottom: 40 },
+      padding: isDesktop
+        ? { left: 420, top: 40, right: 40, bottom: 40 }
+        : { left: 20, top: 70, right: 20, bottom: Math.round(window.innerHeight * 0.36) },
       duration: 950,
     });
   }, [flyToTarget]);

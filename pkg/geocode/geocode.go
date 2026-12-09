@@ -309,3 +309,74 @@ func (c *Client) suggestNominatim(ctx context.Context, query string) ([]Suggesti
 	}
 	return out, nil
 }
+
+// ReverseGeocode converts coordinates into a concise human-readable street/city label.
+func (c *Client) ReverseGeocode(ctx context.Context, lat, lon float64) string {
+	subCtx, cancel := context.WithTimeout(ctx, 4*time.Second)
+	defer cancel()
+
+	params := url.Values{}
+	params.Set("lat", fmt.Sprintf("%.6f", lat))
+	params.Set("lon", fmt.Sprintf("%.6f", lon))
+	params.Set("format", "json")
+	params.Set("zoom", "18")
+
+	req, err := http.NewRequestWithContext(subCtx, http.MethodGet,
+		"https://nominatim.openstreetmap.org/reverse?"+params.Encode(), nil)
+	if err != nil {
+		return ""
+	}
+	req.Header.Set("User-Agent", "water-sources/1.0 (https://jt.luislarco.com/water)")
+
+	resp, err := c.http.Do(req)
+	if err != nil {
+		return ""
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return ""
+	}
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return ""
+	}
+	var parsed struct {
+		DisplayName string `json:"display_name"`
+		Address     struct {
+			HouseNumber string `json:"house_number"`
+			Road        string `json:"road"`
+			City        string `json:"city"`
+			Town        string `json:"town"`
+			Village     string `json:"village"`
+			State       string `json:"state"`
+			Postcode    string `json:"postcode"`
+		} `json:"address"`
+	}
+	if err := json.Unmarshal(body, &parsed); err != nil {
+		return ""
+	}
+	a := parsed.Address
+	parts := []string{}
+	street := strings.TrimSpace(a.HouseNumber + " " + a.Road)
+	if street != "" {
+		parts = append(parts, street)
+	}
+	city := a.City
+	if city == "" {
+		city = a.Town
+	}
+	if city == "" {
+		city = a.Village
+	}
+	if city != "" {
+		parts = append(parts, city)
+	}
+	stateZip := strings.TrimSpace(a.State + " " + a.Postcode)
+	if stateZip != "" {
+		parts = append(parts, stateZip)
+	}
+	if len(parts) > 0 {
+		return strings.Join(parts, ", ")
+	}
+	return parsed.DisplayName
+}

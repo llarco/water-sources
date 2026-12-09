@@ -76,3 +76,29 @@
 .address-pulse-ring {
   animation: pulse-ring 2s cubic-bezier(0.215, 0.61, 0.355, 1) infinite;
 }
+
+.safe-bottom {
+  padding-bottom: max(0.75rem, env(safe-area-inset-bottom));
+}
+
+.safe-top {
+  padding-top: max(0.75rem, env(safe-area-inset-top));
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+.maplibregl-ctrl-top-right {
+  top: 56px !important;
+  right: 12px !important;
+}
+@media (max-width: 1023px) {
+  .maplibregl-ctrl-top-right {
+    display: none !important;
+  }
+}
