@@ -19,9 +19,9 @@ func (s *Server) loadAllEnvironmentalGeoJSON(ctx context.Context) GeoJSONCollect
 			ST_AsGeoJSON(
 				CASE
 					WHEN GeometryType(geom) IN ('POLYGON', 'MULTIPOLYGON')
-					THEN ST_SimplifyPreserveTopology(geom, 0.0001)
+					THEN ST_SimplifyPreserveTopology(geom, 0.0006)
 					ELSE geom
-				END, 5
+				END, 4
 			)
 		FROM environmental_sites
 		ORDER BY is_active DESC, category, name
@@ -198,9 +198,9 @@ func (s *Server) loadEnvironmentalContext(
 			ST_AsGeoJSON(
 				CASE
 					WHEN GeometryType(geom) IN ('POLYGON', 'MULTIPOLYGON')
-					THEN ST_SimplifyPreserveTopology(geom, 0.0001)
+					THEN ST_SimplifyPreserveTopology(geom, 0.0006)
 					ELSE geom
-				END, 5
+				END, 4
 			)
 		FROM environmental_sites
 		WHERE ST_DWithin(geom::geography, ST_SetSRID(ST_MakePoint($1, $2), 4326)::geography, 5633)

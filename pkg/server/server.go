@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -28,6 +29,16 @@ type Server struct {
 	staticDir      string
 	ingestCounties []string
 
+	overviewMu      sync.RWMutex
+	overviewBuildMu sync.Mutex
+	overviewCache   *cachedPayload
+
+	statusMu    sync.RWMutex
+	statusCache *cachedPayload
+
+	lookupCache  *ttlPayloadCache
+	suggestCache *ttlPayloadCache
+
 	httpRequests  atomic.Int64
 	lookupQueries atomic.Int64
 }
@@ -40,10 +51,40 @@ func New(pool *pgxpool.Pool, ingestor *ingest.Runner, staticDir string, ingestCo
 		ingestor:       ingestor,
 		staticDir:      staticDir,
 		ingestCounties: ingestCounties,
+		lookupCache:    newTTLPayloadCache(512),
+		suggestCache:   newTTLPayloadCache(256),
 	}
 }
 
-// Handler returns the root http.Handler.
+// WarmCache pre-computes the heavy /api/overview and /api/status payloads into RAM
+// so the very first page load is served in milliseconds.
+func (s *Server) WarmCache(ctx context.Context) {
+	t0 := time.Now()
+	warmCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+	if _, err := s.getOrBuildOverview(warmCtx); err != nil {
+		log.Printf("[cache] warm overview failed: %v", err)
+		return
+	}
+	_, _ = s.getOrBuildStatus(warmCtx)
+	log.Printf("[cache] warmed /api/overview and /api/status in %s", time.Since(t0).Round(time.Millisecond))
+}
+
+// InvalidateCaches clears all in-memory API response caches (called after ingestion finishes).
+func (s *Server) InvalidateCaches() {
+	s.overviewMu.Lock()
+	s.overviewCache = nil
+	s.overviewMu.Unlock()
+
+	s.statusMu.Lock()
+	s.statusCache = nil
+	s.statusMu.Unlock()
+
+	s.lookupCache.clear()
+	s.suggestCache.clear()
+}
+
+// Handler returns the root http.Handler wrapped with gzip compression.
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", s.handleHealthz)
@@ -57,10 +98,10 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/ingest", s.handleTriggerIngest)
 	mux.HandleFunc("/", s.handleSPA)
 
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	return gzipMiddleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		s.httpRequests.Add(1)
 		mux.ServeHTTP(w, r)
-	})
+	}))
 }
 
 func writeJSON(w http.ResponseWriter, status int, payload any) {
@@ -118,8 +159,7 @@ func (s *Server) getCounts(ctx context.Context) StatusCounts {
 	return c
 }
 
-func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
-	ctx := r.Context()
+func (s *Server) buildStatusResponse(ctx context.Context) StatusResponse {
 	running, stage := s.ingestor.State()
 	counts := s.getCounts(ctx)
 
@@ -146,14 +186,55 @@ func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 		log.Printf("[api/status] query ingest_runs: %v", err)
 	}
 
-	writeJSON(w, http.StatusOK, StatusResponse{
+	return StatusResponse{
 		OK:            true,
 		IngestRunning: running,
 		IngestStage:   stage,
 		Counts:        counts,
 		Regions:       s.getRegionSummaries(ctx),
 		LastIngestRun: lastRun,
-	})
+	}
+}
+
+func (s *Server) getOrBuildStatus(ctx context.Context) (*cachedPayload, error) {
+	running, _ := s.ingestor.State()
+	if !running {
+		s.statusMu.RLock()
+		cached := s.statusCache
+		s.statusMu.RUnlock()
+		if cached != nil && time.Now().Before(cached.expiresAt) {
+			return cached, nil
+		}
+	}
+	resp := s.buildStatusResponse(ctx)
+	ttl := 30 * time.Second
+	if resp.IngestRunning {
+		ttl = 0
+	}
+	payload, err := buildCachedPayload(resp, ttl)
+	if err != nil {
+		return nil, err
+	}
+	if !resp.IngestRunning {
+		s.statusMu.Lock()
+		s.statusCache = payload
+		s.statusMu.Unlock()
+	}
+	return payload, nil
+}
+
+func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
+	running, _ := s.ingestor.State()
+	payload, err := s.getOrBuildStatus(r.Context())
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	cc := "public, max-age=15, stale-while-revalidate=30"
+	if running {
+		cc = "no-cache"
+	}
+	serveCachedJSON(w, r, payload, cc)
 }
 
 func (s *Server) getRegionSummaries(ctx context.Context) []RegionSummary {
@@ -227,134 +308,217 @@ func (s *Server) getRegionSummaries(ctx context.Context) []RegionSummary {
 	return out
 }
 
-func (s *Server) handleOverview(w http.ResponseWriter, r *http.Request) {
-	ctx := r.Context()
+func (s *Server) buildOverviewResponse(ctx context.Context) OverviewResponse {
 	resp := OverviewResponse{
-		Aqueducts:          emptyFeatureCollection(),
-		WaterFeatures:      emptyFeatureCollection(),
-		ServiceBoundaries:  emptyFeatureCollection(),
-		EnvironmentalSites: s.loadAllEnvironmentalGeoJSON(ctx),
-		PFASPoints:         s.loadAllPFASGeoJSON(ctx),
-		Regions:            s.getRegionSummaries(ctx),
-		Stats:              s.getCounts(ctx),
+		Aqueducts:         emptyFeatureCollection(),
+		WaterFeatures:     emptyFeatureCollection(),
+		ServiceBoundaries: emptyFeatureCollection(),
 	}
 
-	aRows, err := s.pool.Query(ctx, `
-		SELECT slug, name, operator, system_pwsids, length_miles,
-			source_name, destination_name, color, description, data_source, COALESCE(accuracy, 'approximate'),
-			ST_AsGeoJSON(geom, 5)
-		FROM aqueducts
-		ORDER BY accuracy DESC, length_miles DESC
-	`)
-	if err == nil {
-		for aRows.Next() {
-			var slug, name, op, src, dst, color, desc, dataSrc, accuracy, gj string
-			var pwsids []string
-			var lengthMi float64
-			if aRows.Scan(&slug, &name, &op, &pwsids, &lengthMi, &src, &dst, &color, &desc, &dataSrc, &accuracy, &gj) == nil {
-				resp.Aqueducts.Features = append(resp.Aqueducts.Features, GeoJSONFeature{
-					Type:     "Feature",
-					ID:       "aqueduct-" + slug,
-					Geometry: json.RawMessage(gj),
-					Properties: map[string]any{
-						"slug":            slug,
-						"kind":            "aqueduct",
-						"name":            name,
-						"operator":        op,
-						"systemPwsids":    pwsids,
-						"lengthMiles":     lengthMi,
-						"sourceName":      src,
-						"destinationName": dst,
-						"color":           color,
-						"description":     desc,
-						"dataSource":      dataSrc,
-						"accuracy":        accuracy,
-						"matched":         true,
-					},
-				})
-			}
-		}
-		aRows.Close()
-	}
+	var wg sync.WaitGroup
 
-	fRows, err := s.pool.Query(ctx, `
-		SELECT slug, name, feature_type, system_pwsids, county, watershed,
-			capacity_af, capacity_mgd, elevation_ft, lat, lon, description, source_url,
-			ST_AsGeoJSON(geom, 5)
-		FROM water_features
-		ORDER BY CASE WHEN slug NOT LIKE 'dsod-%' AND slug NOT LIKE 'muni-%' THEN 0 ELSE 1 END,
-			capacity_af DESC, feature_type, name
-	`)
-	if err == nil {
-		for fRows.Next() {
-			var slug, name, ftype, county, watershed, desc, srcURL, gj string
-			var pwsids []string
-			var capAF, capMGD, elevFt, lat, lon float64
-			if fRows.Scan(&slug, &name, &ftype, &pwsids, &county, &watershed, &capAF, &capMGD, &elevFt, &lat, &lon, &desc, &srcURL, &gj) == nil {
-				resp.WaterFeatures.Features = append(resp.WaterFeatures.Features, GeoJSONFeature{
-					Type:     "Feature",
-					ID:       "feature-" + slug,
-					Geometry: json.RawMessage(gj),
-					Properties: map[string]any{
-						"slug":         slug,
-						"kind":         "water_feature",
-						"name":         name,
-						"featureType":  ftype,
-						"systemPwsids": pwsids,
-						"county":       county,
-						"watershed":    watershed,
-						"capacityAf":   capAF,
-						"capacityMgd":  capMGD,
-						"elevationFt":  elevFt,
-						"lat":          lat,
-						"lon":          lon,
-						"description":  desc,
-						"sourceUrl":    srcURL,
-					},
-				})
-			}
-		}
-		fRows.Close()
-	}
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		resp.EnvironmentalSites = s.loadAllEnvironmentalGeoJSON(ctx)
+	}()
 
-	// Include simplified service boundaries for major Northern/Central CA systems (population >= 3000) for clickable overview!
-	bRows, err := s.pool.Query(ctx, `
-		SELECT sb.pwsid, sb.water_system_name, sb.county, COALESCE(ws.population, 0),
-			ST_AsGeoJSON(ST_SimplifyPreserveTopology(sb.geom, 0.001), 4)
-		FROM service_boundaries sb
-		JOIN water_systems ws ON ws.pwsid = sb.pwsid
-		WHERE LOWER(sb.boundary_type) = 'water service area'
-		  AND (ws.population >= 3000 OR sb.pwsid IN ('CA3810700', 'CA3810702', 'CA0110016'))
-		ORDER BY ws.population DESC
-		LIMIT 180
-	`)
-	if err == nil {
-		for bRows.Next() {
-			var pwsid, name, county, gj string
-			var pop int
-			if bRows.Scan(&pwsid, &name, &county, &pop, &gj) == nil {
-				regCode := ""
-				if reg := catalog.RegionForCounty(county); reg != nil {
-					regCode = reg.Code
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		resp.PFASPoints = s.loadAllPFASGeoJSON(ctx)
+	}()
+
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		resp.Regions = s.getRegionSummaries(ctx)
+	}()
+
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		resp.Stats = s.getCounts(ctx)
+	}()
+
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		fc := emptyFeatureCollection()
+		aRows, err := s.pool.Query(ctx, `
+			SELECT slug, name, operator, system_pwsids, length_miles,
+				source_name, destination_name, color, description, data_source, COALESCE(accuracy, 'approximate'),
+				ST_AsGeoJSON(geom, 5)
+			FROM aqueducts
+			ORDER BY accuracy DESC, length_miles DESC
+		`)
+		if err == nil {
+			for aRows.Next() {
+				var slug, name, op, src, dst, color, desc, dataSrc, accuracy, gj string
+				var pwsids []string
+				var lengthMi float64
+				if aRows.Scan(&slug, &name, &op, &pwsids, &lengthMi, &src, &dst, &color, &desc, &dataSrc, &accuracy, &gj) == nil {
+					fc.Features = append(fc.Features, GeoJSONFeature{
+						Type:     "Feature",
+						ID:       "aqueduct-" + slug,
+						Geometry: json.RawMessage(gj),
+						Properties: map[string]any{
+							"slug":            slug,
+							"kind":            "aqueduct",
+							"name":            name,
+							"operator":        op,
+							"systemPwsids":    pwsids,
+							"lengthMiles":     lengthMi,
+							"sourceName":      src,
+							"destinationName": dst,
+							"color":           color,
+							"description":     desc,
+							"dataSource":      dataSrc,
+							"accuracy":        accuracy,
+							"matched":         true,
+						},
+					})
 				}
-				resp.ServiceBoundaries.Features = append(resp.ServiceBoundaries.Features, GeoJSONFeature{
-					Type:     "Feature",
-					ID:       "overview-boundary-" + pwsid,
-					Geometry: json.RawMessage(gj),
-					Properties: map[string]any{
-						"pwsid":           pwsid,
-						"name":            name,
-						"county":          county,
-						"swrcbRegionCode": regCode,
-						"population":      pop,
-					},
-				})
 			}
+			aRows.Close()
 		}
-		bRows.Close()
+		resp.Aqueducts = fc
+	}()
+
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		fc := emptyFeatureCollection()
+		fRows, err := s.pool.Query(ctx, `
+			SELECT slug, name, feature_type, system_pwsids, county, watershed,
+				capacity_af, capacity_mgd, elevation_ft, lat, lon, description, source_url,
+				ST_AsGeoJSON(geom, 5)
+			FROM water_features
+			ORDER BY CASE WHEN slug NOT LIKE 'dsod-%' AND slug NOT LIKE 'muni-%' THEN 0 ELSE 1 END,
+				capacity_af DESC, feature_type, name
+		`)
+		if err == nil {
+			for fRows.Next() {
+				var slug, name, ftype, county, watershed, desc, srcURL, gj string
+				var pwsids []string
+				var capAF, capMGD, elevFt, lat, lon float64
+				if fRows.Scan(&slug, &name, &ftype, &pwsids, &county, &watershed, &capAF, &capMGD, &elevFt, &lat, &lon, &desc, &srcURL, &gj) == nil {
+					fc.Features = append(fc.Features, GeoJSONFeature{
+						Type:     "Feature",
+						ID:       "feature-" + slug,
+						Geometry: json.RawMessage(gj),
+						Properties: map[string]any{
+							"slug":         slug,
+							"kind":         "water_feature",
+							"name":         name,
+							"featureType":  ftype,
+							"systemPwsids": pwsids,
+							"county":       county,
+							"watershed":    watershed,
+							"capacityAf":   capAF,
+							"capacityMgd":  capMGD,
+							"elevationFt":  elevFt,
+							"lat":          lat,
+							"lon":          lon,
+							"description":  desc,
+							"sourceUrl":    srcURL,
+						},
+					})
+				}
+			}
+			fRows.Close()
+		}
+		resp.WaterFeatures = fc
+	}()
+
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		fc := emptyFeatureCollection()
+		// Simplified service boundaries for major Northern/Central CA systems (population >= 3000) for clickable overview!
+		bRows, err := s.pool.Query(ctx, `
+			SELECT sb.pwsid, sb.water_system_name, sb.county, COALESCE(ws.population, 0),
+				ST_AsGeoJSON(ST_SimplifyPreserveTopology(sb.geom, 0.0012), 4)
+			FROM service_boundaries sb
+			JOIN water_systems ws ON ws.pwsid = sb.pwsid
+			WHERE LOWER(sb.boundary_type) = 'water service area'
+			  AND (ws.population >= 3000 OR sb.pwsid IN ('CA3810700', 'CA3810702', 'CA0110016'))
+			ORDER BY ws.population DESC
+			LIMIT 180
+		`)
+		if err == nil {
+			for bRows.Next() {
+				var pwsid, name, county, gj string
+				var pop int
+				if bRows.Scan(&pwsid, &name, &county, &pop, &gj) == nil {
+					regCode := ""
+					if reg := catalog.RegionForCounty(county); reg != nil {
+						regCode = reg.Code
+					}
+					fc.Features = append(fc.Features, GeoJSONFeature{
+						Type:     "Feature",
+						ID:       "overview-boundary-" + pwsid,
+						Geometry: json.RawMessage(gj),
+						Properties: map[string]any{
+							"pwsid":           pwsid,
+							"name":            name,
+							"county":          county,
+							"swrcbRegionCode": regCode,
+							"population":      pop,
+						},
+					})
+				}
+			}
+			bRows.Close()
+		}
+		resp.ServiceBoundaries = fc
+	}()
+
+	wg.Wait()
+	return resp
+}
+
+func (s *Server) getOrBuildOverview(ctx context.Context) (*cachedPayload, error) {
+	s.overviewMu.RLock()
+	cached := s.overviewCache
+	s.overviewMu.RUnlock()
+	if cached != nil && time.Now().Before(cached.expiresAt) {
+		return cached, nil
 	}
 
-	writeJSON(w, http.StatusOK, resp)
+	// Singleflight lock so concurrent requests on cache miss don't stampede PostGIS.
+	s.overviewBuildMu.Lock()
+	defer s.overviewBuildMu.Unlock()
+
+	s.overviewMu.RLock()
+	cached = s.overviewCache
+	s.overviewMu.RUnlock()
+	if cached != nil && time.Now().Before(cached.expiresAt) {
+		return cached, nil
+	}
+
+	resp := s.buildOverviewResponse(ctx)
+	ttl := 10 * time.Minute
+	if running, _ := s.ingestor.State(); running {
+		ttl = 15 * time.Second
+	}
+	payload, err := buildCachedPayload(resp, ttl)
+	if err != nil {
+		return nil, err
+	}
+	s.overviewMu.Lock()
+	s.overviewCache = payload
+	s.overviewMu.Unlock()
+	return payload, nil
+}
+
+func (s *Server) handleOverview(w http.ResponseWriter, r *http.Request) {
+	payload, err := s.getOrBuildOverview(r.Context())
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	serveCachedJSON(w, r, payload, "public, max-age=120, stale-while-revalidate=600")
 }
 
 func (s *Server) handleLookup(w http.ResponseWriter, r *http.Request) {
@@ -367,9 +531,19 @@ func (s *Server) handleLookup(w http.ResponseWriter, r *http.Request) {
 	pwsid := strings.TrimSpace(r.URL.Query().Get("pwsid"))
 
 	if pwsid != "" {
+		cacheKey := "pwsid:" + strings.ToUpper(pwsid)
+		if cached := s.lookupCache.get(cacheKey); cached != nil {
+			serveCachedJSON(w, r, cached, "public, max-age=120")
+			return
+		}
 		resp, err := s.lookupByPWSID(ctx, pwsid)
 		if err != nil {
 			writeError(w, http.StatusNotFound, err.Error())
+			return
+		}
+		if payload, err := buildCachedPayload(resp, 15*time.Minute); err == nil {
+			s.lookupCache.set(cacheKey, payload)
+			serveCachedJSON(w, r, payload, "public, max-age=120")
 			return
 		}
 		writeJSON(w, http.StatusOK, resp)
@@ -377,11 +551,17 @@ func (s *Server) handleLookup(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var q QueryLocation
+	var cacheKey string
 	if latStr != "" && lonStr != "" {
 		lat, err1 := strconv.ParseFloat(latStr, 64)
 		lon, err2 := strconv.ParseFloat(lonStr, 64)
 		if err1 != nil || err2 != nil {
 			writeError(w, http.StatusBadRequest, "invalid lat/lon coordinates")
+			return
+		}
+		cacheKey = fmt.Sprintf("pt:%.4f,%.4f:%s", lat, lon, strings.ToLower(address))
+		if cached := s.lookupCache.get(cacheKey); cached != nil {
+			serveCachedJSON(w, r, cached, "public, max-age=120")
 			return
 		}
 		label := address
@@ -402,6 +582,11 @@ func (s *Server) handleLookup(w http.ResponseWriter, r *http.Request) {
 			Geocoder:       geocoderName,
 		}
 	} else if address != "" {
+		cacheKey = "addr:" + strings.ToLower(address)
+		if cached := s.lookupCache.get(cacheKey); cached != nil {
+			serveCachedJSON(w, r, cached, "public, max-age=120")
+			return
+		}
 		res, err := s.geocoder.Geocode(ctx, address)
 		if err != nil {
 			writeError(w, http.StatusBadRequest, err.Error())
@@ -424,15 +609,30 @@ func (s *Server) handleLookup(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, err.Error())
 		return
 	}
+	if payload, err := buildCachedPayload(resp, 15*time.Minute); err == nil {
+		s.lookupCache.set(cacheKey, payload)
+		serveCachedJSON(w, r, payload, "public, max-age=120")
+		return
+	}
 	writeJSON(w, http.StatusOK, resp)
 }
 
 func (s *Server) handleSystem(w http.ResponseWriter, r *http.Request) {
 	s.lookupQueries.Add(1)
-	pwsid := r.PathValue("pwsid")
+	pwsid := strings.TrimSpace(r.PathValue("pwsid"))
+	cacheKey := "pwsid:" + strings.ToUpper(pwsid)
+	if cached := s.lookupCache.get(cacheKey); cached != nil {
+		serveCachedJSON(w, r, cached, "public, max-age=120")
+		return
+	}
 	resp, err := s.lookupByPWSID(r.Context(), pwsid)
 	if err != nil {
 		writeError(w, http.StatusNotFound, err.Error())
+		return
+	}
+	if payload, err := buildCachedPayload(resp, 15*time.Minute); err == nil {
+		s.lookupCache.set(cacheKey, payload)
+		serveCachedJSON(w, r, payload, "public, max-age=120")
 		return
 	}
 	writeJSON(w, http.StatusOK, resp)
@@ -442,6 +642,11 @@ func (s *Server) handleSuggest(w http.ResponseWriter, r *http.Request) {
 	q := strings.TrimSpace(r.URL.Query().Get("q"))
 	if len(q) < 3 {
 		writeJSON(w, http.StatusOK, map[string]any{"suggestions": []any{}, "systems": []any{}})
+		return
+	}
+	cacheKey := "suggest:" + strings.ToLower(q)
+	if cached := s.suggestCache.get(cacheKey); cached != nil {
+		serveCachedJSON(w, r, cached, "public, max-age=120")
 		return
 	}
 	ctx := r.Context()
@@ -471,15 +676,21 @@ func (s *Server) handleSuggest(w http.ResponseWriter, r *http.Request) {
 		rows.Close()
 	}
 
-	// Address suggestions from Nominatim
+	// Address suggestions from Photon/Nominatim
 	suggestions, _ := s.geocoder.Suggest(ctx, q)
 	if suggestions == nil {
 		suggestions = []geocode.Suggestion{}
 	}
-	writeJSON(w, http.StatusOK, map[string]any{
+	resp := map[string]any{
 		"suggestions": suggestions,
 		"systems":     sysMatches,
-	})
+	}
+	if payload, err := buildCachedPayload(resp, 10*time.Minute); err == nil {
+		s.suggestCache.set(cacheKey, payload)
+		serveCachedJSON(w, r, payload, "public, max-age=120")
+		return
+	}
+	writeJSON(w, http.StatusOK, resp)
 }
 
 func (s *Server) handleWaterMains(w http.ResponseWriter, r *http.Request) {
@@ -557,6 +768,8 @@ func (s *Server) handleTriggerIngest(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusInternalServerError, err.Error())
 			return
 		}
+		s.InvalidateCaches()
+		go s.WarmCache(context.Background())
 		writeJSON(w, http.StatusOK, map[string]any{
 			"status":            "completed",
 			"upgradedAqueducts": n,
@@ -569,6 +782,7 @@ func (s *Server) handleTriggerIngest(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusInternalServerError, err.Error())
 			return
 		}
+		s.InvalidateCaches()
 		writeJSON(w, http.StatusOK, map[string]any{
 			"status":      "completed",
 			"agencyMains": n,
@@ -581,6 +795,7 @@ func (s *Server) handleTriggerIngest(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusInternalServerError, err.Error())
 			return
 		}
+		s.InvalidateCaches()
 		writeJSON(w, http.StatusOK, map[string]any{
 			"status":     "completed",
 			"waterMains": n,
@@ -593,6 +808,8 @@ func (s *Server) handleTriggerIngest(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusInternalServerError, err.Error())
 			return
 		}
+		s.InvalidateCaches()
+		go s.WarmCache(context.Background())
 		writeJSON(w, http.StatusOK, map[string]any{
 			"status":             "completed",
 			"environmentalSites": sites,
@@ -606,6 +823,8 @@ func (s *Server) handleTriggerIngest(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusInternalServerError, err.Error())
 			return
 		}
+		s.InvalidateCaches()
+		go s.WarmCache(context.Background())
 		writeJSON(w, http.StatusOK, map[string]any{
 			"status":     "completed",
 			"reservoirs": n,
@@ -627,7 +846,10 @@ func (s *Server) handleTriggerIngest(w http.ResponseWriter, r *http.Request) {
 	go func() {
 		if err := s.ingestor.Run(context.Background(), ingest.Options{Counties: counties}); err != nil {
 			log.Printf("[api/ingest] background ingest failed: %v", err)
+			return
 		}
+		s.InvalidateCaches()
+		s.WarmCache(context.Background())
 	}()
 	writeJSON(w, http.StatusAccepted, map[string]any{
 		"status":   "started",
@@ -651,6 +873,11 @@ func (s *Server) handleSPA(w http.ResponseWriter, r *http.Request) {
 	}
 	fullPath := filepath.Join(s.staticDir, clean)
 	if st, err := os.Stat(fullPath); err == nil && !st.IsDir() {
+		if strings.HasPrefix(clean, "assets"+string(filepath.Separator)) || strings.HasPrefix(clean, "assets/") {
+			w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+		} else if clean == "index.html" {
+			w.Header().Set("Cache-Control", "no-cache")
+		}
 		http.ServeFile(w, r, fullPath)
 		return
 	}
@@ -659,5 +886,6 @@ func (s *Server) handleSPA(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "index.html not found")
 		return
 	}
+	w.Header().Set("Cache-Control", "no-cache")
 	http.ServeFile(w, r, indexPath)
 }

@@ -65,6 +65,7 @@ func main() {
 		}
 		staticDir := strings.TrimSpace(os.Getenv("STATIC_DIR"))
 		srv := server.New(pool, ingestor, staticDir, counties)
+		go srv.WarmCache(context.Background())
 
 		httpServer := &http.Server{
 			Addr:              ":" + port,
