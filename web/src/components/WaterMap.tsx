@@ -27,40 +27,15 @@ interface WaterMapProps {
 const EMPTY_FC: GeoJSONCollection = { type: "FeatureCollection", features: [] };
 
 function buildBasemapStyle(basemap: BasemapId): StyleSpecification | string {
-  // OpenFreeMap Liberty: 100% free, keyless, open-source OpenStreetMap vector tiles
+  // OpenFreeMap vector styles: 100% free, keyless, open-source OSM vector tiles (crisp at all zoom levels)
+  if (basemap === "dark") {
+    return "https://tiles.openfreemap.org/styles/dark";
+  }
   if (basemap === "vector") {
     return "https://tiles.openfreemap.org/styles/liberty";
   }
 
   const glyphs = "https://tiles.openfreemap.org/fonts/{fontstack}/{range}.pbf";
-
-  if (basemap === "dark") {
-    return {
-      version: 8,
-      glyphs,
-      sources: {
-        base: {
-          type: "raster",
-          tiles: [
-            "https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}",
-          ],
-          tileSize: 256,
-          attribution: "Tiles &copy; Esri &mdash; Esri, DeLorme, NAVTEQ",
-        },
-        labels: {
-          type: "raster",
-          tiles: [
-            "https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Reference/MapServer/tile/{z}/{y}/{x}",
-          ],
-          tileSize: 256,
-        },
-      },
-      layers: [
-        { id: "basemap-base", type: "raster", source: "base", minzoom: 0, maxzoom: 16 },
-        { id: "basemap-labels", type: "raster", source: "labels", minzoom: 0, maxzoom: 16 },
-      ],
-    };
-  }
 
   if (basemap === "satellite") {
     return {
@@ -73,6 +48,7 @@ function buildBasemapStyle(basemap: BasemapId): StyleSpecification | string {
             "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}",
           ],
           tileSize: 256,
+          maxzoom: 17,
           attribution: "Imagery &copy; Esri, Maxar, Earthstar Geographics",
         },
         labels: {
@@ -81,11 +57,19 @@ function buildBasemapStyle(basemap: BasemapId): StyleSpecification | string {
             "https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Reference/MapServer/tile/{z}/{y}/{x}",
           ],
           tileSize: 256,
+          maxzoom: 14,
         },
       },
       layers: [
-        { id: "basemap-base", type: "raster", source: "base", minzoom: 0, maxzoom: 19 },
-        { id: "basemap-labels", type: "raster", source: "labels", minzoom: 0, maxzoom: 16, paint: { "raster-opacity": 0.85 } },
+        { id: "basemap-base", type: "raster", source: "base", minzoom: 0, maxzoom: 22 },
+        {
+          id: "basemap-labels",
+          type: "raster",
+          source: "labels",
+          minzoom: 0,
+          maxzoom: 22,
+          paint: { "raster-opacity": 0.85 },
+        },
       ],
     };
   }
@@ -100,11 +84,12 @@ function buildBasemapStyle(basemap: BasemapId): StyleSpecification | string {
           "https://server.arcgisonline.com/ArcGIS/rest/services/World_Topo_Map/MapServer/tile/{z}/{y}/{x}",
         ],
         tileSize: 256,
+        maxzoom: 17,
         attribution: "Tiles &copy; Esri &mdash; USGS, NOAA",
       },
     },
     layers: [
-      { id: "basemap-base", type: "raster", source: "base", minzoom: 0, maxzoom: 19 },
+      { id: "basemap-base", type: "raster", source: "base", minzoom: 0, maxzoom: 22 },
     ],
   };
 }
@@ -770,7 +755,7 @@ export const WaterMap: React.FC<WaterMapProps> = ({
       center: isDesktop ? [-121.65, 37.82] : [-122.15, 37.75],
       zoom: isDesktop ? 7.6 : 8.2,
       minZoom: 5,
-      maxZoom: 17,
+      maxZoom: 19,
       attributionControl: { compact: true },
     });
     map.addControl(new maplibregl.NavigationControl({ showCompass: false }), "top-right");
