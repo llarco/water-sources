@@ -159,6 +159,7 @@ func (s *Server) getCounts(ctx context.Context) StatusCounts {
 	_ = s.pool.QueryRow(ctx, `SELECT COUNT(*) FROM wholesale_links`).Scan(&c.WholesaleLinks)
 	_ = s.pool.QueryRow(ctx, `SELECT COUNT(*) FROM aqueducts`).Scan(&c.Aqueducts)
 	_ = s.pool.QueryRow(ctx, `SELECT COUNT(*) FROM water_features`).Scan(&c.WaterFeatures)
+	_ = s.pool.QueryRow(ctx, `SELECT COUNT(*) FROM public_wells`).Scan(&c.PublicWells)
 	_ = s.pool.QueryRow(ctx, `SELECT COUNT(*) FROM water_mains`).Scan(&c.WaterMains)
 	_ = s.pool.QueryRow(ctx, `SELECT COUNT(*) FROM environmental_sites`).Scan(&c.EnvironmentalSites)
 	_ = s.pool.QueryRow(ctx, `SELECT COUNT(*) FROM pfas_detections`).Scan(&c.PFASDetections)
@@ -892,6 +893,20 @@ func (s *Server) handleTriggerIngest(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]any{
 			"status":       "completed",
 			"cdecStations": n,
+		})
+		return
+	}
+	if only == "sources" {
+		res, err := s.ingestor.RunSourcesOnly(r.Context())
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		s.InvalidateCaches()
+		go s.WarmCache(context.Background())
+		writeJSON(w, http.StatusOK, map[string]any{
+			"status": "completed",
+			"result": res,
 		})
 		return
 	}

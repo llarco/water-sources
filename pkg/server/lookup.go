@@ -210,6 +210,7 @@ func (s *Server) buildLookupResponse(ctx context.Context, q QueryLocation, prima
 	// 3. Assemble GeoJSON map layers & compute bounding box.
 	layers := MapLayers{
 		ServiceBoundaries:  emptyFeatureCollection(),
+		GroundwaterBasin:   emptyFeatureCollection(),
 		Aqueducts:          emptyFeatureCollection(),
 		WaterFeatures:      emptyFeatureCollection(),
 		BackgroundCanals:   emptyFeatureCollection(),
@@ -382,22 +383,104 @@ func (s *Server) buildLookupResponse(ctx context.Context, q QueryLocation, prima
 		}
 	}
 
+	// 3d. Public drinking-water supply wells from CA SWRCB GAMA / DDW for systems in the supply chain
+	pwRows, err := s.pool.Query(ctx, `
+		SELECT well_id, pwsid, well_name, county, dwr_basin, gsa_name,
+			well_depth_ft, top_screen_ft, bottom_screen_ft, lat, lon, ST_AsGeoJSON(geom, 5)
+		FROM public_wells
+		WHERE pwsid = ANY($1)
+		ORDER BY (bottom_screen_ft IS NOT NULL) DESC, well_name
+		LIMIT 150
+	`, orderedPWSIDs)
+	if err == nil {
+		for pwRows.Next() {
+			var wid, pwsid, wname, county, basin, gsa, gj string
+			var depth, topScr, botScr *float64
+			var lat, lon float64
+			if pwRows.Scan(&wid, &pwsid, &wname, &county, &basin, &gsa, &depth, &topScr, &botScr, &lat, &lon, &gj) != nil {
+				continue
+			}
+			bbox.add(lon, lat)
+			desc := "Public drinking-water supply well registered with California SWRCB Division of Drinking Water (DDW) / GAMA."
+			if basin != "" {
+				desc += " Pumps groundwater from the " + basin + " aquifer"
+				if topScr != nil && botScr != nil && *botScr > 0 {
+					desc += fmt.Sprintf(" at %.0f–%.0f ft depth", *topScr, *botScr)
+				} else if depth != nil && *depth > 0 {
+					desc += fmt.Sprintf(" (well depth %.0f ft)", *depth)
+				}
+				desc += "."
+			}
+			if gsa != "" {
+				desc += " Managed under SGMA by " + gsa + "."
+			}
+			props := map[string]any{
+				"slug":         "well-" + wid,
+				"kind":         "water_feature",
+				"name":         wname,
+				"featureType":  "well",
+				"systemPwsids": []string{pwsid},
+				"county":       county,
+				"watershed":    basin,
+				"agency":       gsa,
+				"lat":          lat,
+				"lon":          lon,
+				"description":  desc,
+				"sourceUrl":    "https://gamagroundwater.waterboards.ca.gov/gama/gamamap/public/",
+			}
+			if topScr != nil {
+				props["topScreenFt"] = *topScr
+			}
+			if botScr != nil {
+				props["bottomScreenFt"] = *botScr
+			}
+			if depth != nil {
+				props["wellDepthFt"] = *depth
+			}
+			layers.WaterFeatures.Features = append(layers.WaterFeatures.Features, GeoJSONFeature{
+				Type:       "Feature",
+				ID:         "well-" + wid,
+				Geometry:   json.RawMessage(gj),
+				Properties: props,
+			})
+		}
+		pwRows.Close()
+	}
+
 	// 4. Nearby EPA Superfund, DoD/Military cleanup sites & EPA UCMR PFAS drinking-water detections
 	envCtx, envGeo := s.loadEnvironmentalContext(ctx, q.Lat, q.Lon, orderedPWSIDs, systems)
 	layers.EnvironmentalSites = envGeo
 
-	// 5. Underlying CA DWR Bulletin 118 / SGMA Groundwater Basin (point-in-polygon)
+	// 5. Underlying CA DWR Bulletin 118 / SGMA Groundwater Basin (point-in-polygon + polygon geometry for lookup highlight)
 	var gwBasin *GroundwaterBasinInfo
 	var gb GroundwaterBasinInfo
+	var gbGeoJSON string
 	if err := s.pool.QueryRow(ctx, `
 		SELECT basin_subbasin_number, basin_name, subbasin_name,
-			sgma_priority, critically_overdrafted, is_adjudicated, legal_notes
+			sgma_priority, critically_overdrafted, is_adjudicated, legal_notes,
+			ST_AsGeoJSON(ST_SimplifyPreserveTopology(geom, 0.001), 4)
 		FROM groundwater_basins
 		WHERE ST_Intersects(geom, ST_SetSRID(ST_Point($1, $2), 4326))
 		LIMIT 1
 	`, q.Lon, q.Lat).Scan(&gb.BasinNumber, &gb.BasinName, &gb.SubbasinName,
-		&gb.SGMAPriority, &gb.CriticallyOverdrafted, &gb.IsAdjudicated, &gb.LegalNotes); err == nil {
+		&gb.SGMAPriority, &gb.CriticallyOverdrafted, &gb.IsAdjudicated, &gb.LegalNotes, &gbGeoJSON); err == nil {
 		gwBasin = &gb
+		if gbGeoJSON != "" {
+			layers.GroundwaterBasin.Features = append(layers.GroundwaterBasin.Features, GeoJSONFeature{
+				Type:     "Feature",
+				ID:       "gw-basin-" + gb.BasinNumber,
+				Geometry: json.RawMessage(gbGeoJSON),
+				Properties: map[string]any{
+					"basinNumber":           gb.BasinNumber,
+					"basinName":             gb.BasinName,
+					"subbasinName":          gb.SubbasinName,
+					"sgmaPriority":          gb.SGMAPriority,
+					"criticallyOverdrafted": gb.CriticallyOverdrafted,
+					"isAdjudicated":         gb.IsAdjudicated,
+					"legalNotes":            gb.LegalNotes,
+				},
+			})
+		}
 	}
 
 	// 6. Relevant Water Rights (eWRIMS), Court Adjudications, SWRCB Orders, FERC, Superfund RODs & Academic Studies

@@ -37,6 +37,89 @@ func f64(v float64) *float64 { return &v }
 
 func init() {
 	Aqueducts = append(Aqueducts, sierraRiverAndFoothillConveyances...)
+	WaterFeatures = append(WaterFeatures, groundwaterRechargeFeatures...)
+	for k, v := range extraSystemEnrichments {
+		SystemEnrichments[k] = v
+	}
+}
+
+// groundwaterRechargeFeatures highlights major managed aquifer recharge (percolation pond)
+// complexes that actively replenish urban groundwater basins (e.g., Valley Water in San Jose).
+var groundwaterRechargeFeatures = []WaterFeatureDef{
+	{
+		Slug:          "valley-water-los-gatos-recharge",
+		Name:          "Los Gatos Creek Groundwater Recharge Ponds (Valley Water)",
+		FeatureType:   "groundwater_basin",
+		SystemPWSIDs:  []string{"CA4310011", "CA4310027"},
+		MatchPatterns: []string{"LOS GATOS", "PERCOLATION", "RECHARGE"},
+		County:        "SANTA CLARA",
+		Watershed:     "Santa Clara Subbasin (2-009.02) · Recharged by SWP, CVP & Lexington Reservoir",
+		Lat:           37.2785,
+		Lon:           -121.9510,
+		Description:   "Managed percolation ponds along Los Gatos Creek where Valley Water infiltrates local runoff from Lexington Reservoir plus imported Sierra/Delta water (South Bay Aqueduct & Pacheco Conduit) into the Santa Clara Subbasin, replenishing San Jose Water's municipal groundwater wells.",
+		SourceURL:     "https://www.valleywater.org/your-water/where-your-water-comes-from/groundwater",
+	},
+	{
+		Slug:          "valley-water-alamitos-recharge",
+		Name:          "Alamitos & Guadalupe Percolation Ponds (Valley Water)",
+		FeatureType:   "groundwater_basin",
+		SystemPWSIDs:  []string{"CA4310011", "CA4310027"},
+		MatchPatterns: []string{"ALAMITOS", "GUADALUPE"},
+		County:        "SANTA CLARA",
+		Watershed:     "Santa Clara Subbasin (2-009.02) · Recharged by Calero, Almaden & CVP San Felipe",
+		Lat:           37.2390,
+		Lon:           -121.8690,
+		Description:   "Major South San Jose managed aquifer recharge complex infiltrating water from Calero, Almaden, and Guadalupe reservoirs plus imported CVP San Felipe water into the deep Santa Clara Valley aquifer tapped by San Jose wells.",
+		SourceURL:     "https://www.valleywater.org/your-water/where-your-water-comes-from/groundwater",
+	},
+	{
+		Slug:          "valley-water-coyote-recharge",
+		Name:          "Coyote Creek Percolation Ponds (Valley Water)",
+		FeatureType:   "groundwater_basin",
+		SystemPWSIDs:  []string{"CA4310011", "CA4310027", "CA4310008"},
+		MatchPatterns: []string{"COYOTE PERCOLATION", "COYOTE RECHARGE"},
+		County:        "SANTA CLARA",
+		Watershed:     "Santa Clara Subbasin (2-009.02) · Recharged by Anderson & Coyote Reservoirs",
+		Lat:           37.2130,
+		Lon:           -121.7470,
+		Description:   "Managed groundwater recharge ponds along Coyote Creek replenishing the Coyote and Santa Clara subbasins from Anderson Reservoir, Coyote Reservoir, and imported Pacheco Conduit water.",
+		SourceURL:     "https://www.valleywater.org/your-water/where-your-water-comes-from/groundwater",
+	},
+	{
+		Slug:          "valley-water-penitencia-recharge",
+		Name:          "Penitencia Percolation Ponds (Valley Water)",
+		FeatureType:   "groundwater_basin",
+		SystemPWSIDs:  []string{"CA4310011", "CA4310027"},
+		MatchPatterns: []string{"PENITENCIA PERCOLATION"},
+		County:        "SANTA CLARA",
+		Watershed:     "Santa Clara Subbasin (2-009.02) · Recharged by South Bay Aqueduct (SWP)",
+		Lat:           37.3920,
+		Lon:           -121.8350,
+		Description:   "East San Jose aquifer recharge ponds infiltrating State Water Project supplies delivered via the South Bay Aqueduct and Penitencia Creek runoff into the Santa Clara groundwater basin.",
+		SourceURL:     "https://www.valleywater.org/your-water/where-your-water-comes-from/groundwater",
+	},
+	{
+		Slug:          "acwd-quarry-lakes-recharge",
+		Name:          "Quarry Lakes / Alameda Creek Groundwater Recharge (ACWD)",
+		FeatureType:   "groundwater_basin",
+		SystemPWSIDs:  []string{"CA0110001"},
+		MatchPatterns: []string{"QUARRY LAKES", "NILES CONE"},
+		County:        "ALAMEDA",
+		Watershed:     "Niles Cone Subbasin (2-009.01) · Recharged by Alameda Creek & South Bay Aqueduct",
+		Lat:           37.5760,
+		Lon:           -122.0080,
+		Description:   "Former gravel quarries operated by Alameda County Water District to percolate local Alameda Creek runoff and imported State Water Project water into the Niles Cone groundwater aquifer serving Fremont, Newark, and Union City.",
+		SourceURL:     "https://www.acwd.org/143/Groundwater-Management",
+	},
+}
+
+var extraSystemEnrichments = map[string]SystemEnrichment{
+	"CA4810004": {
+		PWSID:      "CA4810004",
+		CCRURL:     "https://www.riovistacity.com/publicworks/page/water-quality-reports",
+		WebsiteURL: "https://www.riovistacity.com/publicworks/page/water",
+		Summary:    "City of Rio Vista supplies 100% groundwater pumped from deep municipal wells (84–550 ft screen depths) in the Sacramento Valley – Solano Subbasin (Bulletin 118 Basin 5-021.66), naturally recharged by the Sacramento River, Putah Creek, and Montezuma Hills infiltration, treated with chlorination and dedicated arsenic removal (Well 10) plus wellhead blending.",
+	},
 }
 
 // sierraRiverAndFoothillConveyances adds natural Sierra-to-Sacramento river corridors

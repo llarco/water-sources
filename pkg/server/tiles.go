@@ -112,6 +112,31 @@ func (s *Server) handleVectorTile(w http.ResponseWriter, r *http.Request) {
 			)
 			SELECT COALESCE(ST_AsMVT(mvtgeom.*, 'groundwater_basins', 4096, 'geom'), ''::bytea) FROM mvtgeom
 		`
+	case "public_wells":
+		if z < 9 {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		query = `
+			WITH bounds AS (SELECT ST_TileEnvelope($1, $2, $3) AS geom3857),
+			mvtgeom AS (
+				SELECT
+					well_id AS "wellId",
+					pwsid,
+					well_name AS name,
+					county,
+					dwr_basin AS "dwrBasin",
+					gsa_name AS "gsaName",
+					top_screen_ft AS "topScreenFt",
+					bottom_screen_ft AS "bottomScreenFt",
+					well_depth_ft AS "wellDepthFt",
+					ST_AsMVTGeom(ST_Transform(pw.geom, 3857), bounds.geom3857, 4096, 64, true) AS geom
+				FROM public_wells pw, bounds
+				WHERE pw.geom && ST_Transform(bounds.geom3857, 4326)
+				LIMIT 4000
+			)
+			SELECT COALESCE(ST_AsMVT(mvtgeom.*, 'public_wells', 4096, 'geom'), ''::bytea) FROM mvtgeom
+		`
 	default:
 		http.Error(w, "unknown vector tile layer", http.StatusNotFound)
 		return

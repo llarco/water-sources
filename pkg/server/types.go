@@ -263,6 +263,7 @@ type EnvironmentalContext struct {
 
 type MapLayers struct {
 	ServiceBoundaries  GeoJSONCollection `json:"serviceBoundaries"`
+	GroundwaterBasin   GeoJSONCollection `json:"groundwaterBasin"`
 	Aqueducts          GeoJSONCollection `json:"aqueducts"`
 	WaterFeatures      GeoJSONCollection `json:"waterFeatures"`
 	BackgroundCanals   GeoJSONCollection `json:"backgroundCanals"`
@@ -302,6 +303,7 @@ type StatusCounts struct {
 	WholesaleLinks     int `json:"wholesaleLinks"`
 	Aqueducts          int `json:"aqueducts"`
 	WaterFeatures      int `json:"waterFeatures"`
+	PublicWells        int `json:"publicWells"`
 	WaterMains         int `json:"waterMains"`
 	EnvironmentalSites int `json:"environmentalSites"`
 	PFASDetections     int `json:"pfasDetections"`

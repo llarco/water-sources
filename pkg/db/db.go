@@ -476,4 +476,24 @@ var schemaStatements = []string{
 
 	`CREATE INDEX IF NOT EXISTS idx_legal_records_pwsids ON legal_water_records USING GIN (system_pwsids)`,
 	`CREATE INDEX IF NOT EXISTS idx_legal_records_regions ON legal_water_records USING GIN (region_codes)`,
+
+	// Public drinking-water supply wells from CA SWRCB GAMA / DDW (fuzzed public coordinates + aquifer screen depths)
+	`CREATE TABLE IF NOT EXISTS public_wells (
+		well_id TEXT PRIMARY KEY,
+		pwsid TEXT NOT NULL,
+		state_facility_id TEXT DEFAULT '',
+		well_name TEXT DEFAULT '',
+		county TEXT DEFAULT '',
+		dwr_basin TEXT DEFAULT '',
+		gsa_name TEXT DEFAULT '',
+		well_depth_ft DOUBLE PRECISION,
+		top_screen_ft DOUBLE PRECISION,
+		bottom_screen_ft DOUBLE PRECISION,
+		lat DOUBLE PRECISION NOT NULL,
+		lon DOUBLE PRECISION NOT NULL,
+		geom geometry(Point, 4326) NOT NULL
+	)`,
+
+	`CREATE INDEX IF NOT EXISTS idx_public_wells_pwsid ON public_wells (pwsid)`,
+	`CREATE INDEX IF NOT EXISTS idx_public_wells_geom ON public_wells USING GIST (geom)`,
 }

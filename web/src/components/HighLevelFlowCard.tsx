@@ -52,7 +52,7 @@ export const HighLevelFlowCard: React.FC<HighLevelFlowCardProps> = ({
 
   const sourceFeatures = features.filter((f) => {
     const t = String(f.properties?.featureType ?? "");
-    return t === "reservoir" || t === "creek" || t === "river" || t === "intake" || t === "groundwater_basin";
+    return t === "reservoir" || t === "creek" || t === "river" || t === "intake" || t === "groundwater_basin" || t === "well";
   });
   const treatmentFeatures = features.filter((f) => {
     const t = String(f.properties?.featureType ?? "");

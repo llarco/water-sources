@@ -152,6 +152,15 @@ export const FeatureDetailCard: React.FC<FeatureDetailCardProps> = ({
             Length: {item.lengthMiles} miles
           </span>
         ) : null}
+        {item.topScreenFt !== undefined && item.bottomScreenFt !== undefined && item.bottomScreenFt > 0 ? (
+          <span className="rounded-lg border border-teal-500/35 bg-teal-500/15 px-2.5 py-1 text-[11px] font-semibold text-teal-200">
+            Aquifer Screen: {Math.round(item.topScreenFt)}–{Math.round(item.bottomScreenFt)} ft deep
+          </span>
+        ) : item.wellDepthFt !== undefined && item.wellDepthFt > 0 ? (
+          <span className="rounded-lg border border-teal-500/35 bg-teal-500/15 px-2.5 py-1 text-[11px] font-semibold text-teal-200">
+            Well Depth: {Math.round(item.wellDepthFt)} ft
+          </span>
+        ) : null}
         {item.capacityAf && item.capacityAf > 0 ? (
           <span className="rounded-lg bg-slate-900 px-2.5 py-1 text-[11px] font-medium text-sky-300">
             Capacity: {item.capacityAf.toLocaleString()} AF

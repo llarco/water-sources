@@ -123,6 +123,7 @@ function featureTypeColor(ftype: string): string {
     case "intertie":
       return "#22d3ee"; // cyan-400
     case "groundwater_basin":
+    case "well":
       return "#14b8a6"; // teal-500
     default:
       return "#94a3b8";
@@ -140,7 +141,7 @@ function filterFeaturesByVisibility(
       if (ft === "reservoir") return layers.reservoirs;
       if (ft === "treatment_plant" || ft === "disinfection") return layers.treatmentPlants;
       if (ft === "creek" || ft === "river" || ft === "intake") return layers.intakesAndCreeks;
-      if (ft === "intertie" || ft === "groundwater_basin") return layers.intertiesAndGroundwater;
+      if (ft === "intertie" || ft === "groundwater_basin" || ft === "well") return layers.intertiesAndGroundwater;
       return true;
     }),
   };
@@ -202,6 +203,7 @@ export const WaterMap: React.FC<WaterMapProps> = ({
     };
 
     setSrc("service-boundaries", boundariesFC);
+    setSrc("lookup-gw-basin", lk?.mapLayers.groundwaterBasin ?? EMPTY_FC);
     setSrc("background-canals", bgCanalsFC);
     setSrc("aqueducts", aqueductsFC);
     setSrc("water-features", featuresFC);
@@ -379,6 +381,43 @@ export const WaterMap: React.FC<WaterMapProps> = ({
         "line-width": 1.3,
         "line-dasharray": [4, 3],
         "line-opacity": 0.55,
+      },
+    });
+
+    // 1a2. Highlighted underlying Groundwater Basin polygon for active lookup (shows aquifer for Rio Vista, San Jose, etc.)
+    map.addSource("lookup-gw-basin", { type: "geojson", data: EMPTY_FC as unknown as GeoJSON.GeoJSON });
+    map.addLayer({
+      id: "lookup-gw-basin-fill",
+      type: "fill",
+      source: "lookup-gw-basin",
+      paint: {
+        "fill-color": [
+          "case",
+          ["==", ["get", "criticallyOverdrafted"], true],
+          "#f43f5e",
+          ["==", ["get", "isAdjudicated"], true],
+          "#a855f7",
+          "#14b8a6",
+        ],
+        "fill-opacity": 0.1,
+      },
+    });
+    map.addLayer({
+      id: "lookup-gw-basin-line",
+      type: "line",
+      source: "lookup-gw-basin",
+      paint: {
+        "line-color": [
+          "case",
+          ["==", ["get", "criticallyOverdrafted"], true],
+          "#fb7185",
+          ["==", ["get", "isAdjudicated"], true],
+          "#c084fc",
+          "#2dd4bf",
+        ],
+        "line-width": 1.6,
+        "line-dasharray": [4, 3],
+        "line-opacity": 0.72,
       },
     });
 
@@ -635,6 +674,8 @@ export const WaterMap: React.FC<WaterMapProps> = ({
           12,
           ["==", ["get", "featureType"], "disinfection"],
           12,
+          ["==", ["get", "featureType"], "well"],
+          7.5,
           10,
         ],
         "circle-color": [
@@ -656,6 +697,8 @@ export const WaterMap: React.FC<WaterMapProps> = ({
           "#22d3ee",
           "groundwater_basin",
           "#14b8a6",
+          "well",
+          "#14b8a6",
           "#94a3b8",
         ],
         "circle-opacity": 0.24,
@@ -674,6 +717,8 @@ export const WaterMap: React.FC<WaterMapProps> = ({
           7,
           ["==", ["get", "featureType"], "disinfection"],
           7,
+          ["==", ["get", "featureType"], "well"],
+          4.5,
           6,
         ],
         "circle-color": [
@@ -694,6 +739,8 @@ export const WaterMap: React.FC<WaterMapProps> = ({
           "intertie",
           "#22d3ee",
           "groundwater_basin",
+          "#14b8a6",
+          "well",
           "#14b8a6",
           "#94a3b8",
         ],
@@ -874,6 +921,10 @@ export const WaterMap: React.FC<WaterMapProps> = ({
           livePctCapacity: p.livePctCapacity !== undefined ? Number(p.livePctCapacity) : undefined,
           liveObsDate: p.liveObsDate ? String(p.liveObsDate) : undefined,
           cdecStationId: p.cdecStationId ? String(p.cdecStationId) : undefined,
+          topScreenFt: p.topScreenFt !== undefined ? Number(p.topScreenFt) : undefined,
+          bottomScreenFt: p.bottomScreenFt !== undefined ? Number(p.bottomScreenFt) : undefined,
+          wellDepthFt: p.wellDepthFt !== undefined ? Number(p.wellDepthFt) : undefined,
+          agency: p.agency ? String(p.agency) : undefined,
           lat: Number(p.lat ?? 0),
           lon: Number(p.lon ?? 0),
           description: String(p.description ?? ""),

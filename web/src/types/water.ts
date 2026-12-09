@@ -253,6 +253,7 @@ export interface EnvironmentalContext {
 
 export interface MapLayers {
   serviceBoundaries: GeoJSONCollection;
+  groundwaterBasin?: GeoJSONCollection;
   aqueducts: GeoJSONCollection;
   waterFeatures: GeoJSONCollection;
   backgroundCanals: GeoJSONCollection;
@@ -280,6 +281,7 @@ export interface StatusCounts {
   wholesaleLinks: number;
   aqueducts: number;
   waterFeatures: number;
+  publicWells?: number;
   waterMains?: number;
   environmentalSites?: number;
   pfasDetections?: number;
@@ -342,6 +344,9 @@ export interface SelectedMapItem {
   livePctCapacity?: number;
   liveObsDate?: string;
   cdecStationId?: string;
+  topScreenFt?: number;
+  bottomScreenFt?: number;
+  wellDepthFt?: number;
   lat?: number;
   lon?: number;
   description?: string;

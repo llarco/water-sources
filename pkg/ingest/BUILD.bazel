@@ -16,6 +16,7 @@ go_library(
         "sdwis_bulk.go",
         "sf_water_mains.go",
         "sgma_and_legal.go",
+        "wells_and_pods.go",
     ],
     importpath = "github.com/llarco/water-sources/pkg/ingest",
     visibility = ["//visibility:public"],

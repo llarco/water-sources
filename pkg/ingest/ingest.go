@@ -193,6 +193,19 @@ func (r *Runner) Run(ctx context.Context, opts Options) error {
 		log.Printf("[ingest] loaded %d CA DWR Bulletin 118 groundwater basins", sgmaCount)
 	}
 
+	// 5e. Fetch SWRCB GAMA/DDW public supply wells (~7.7k wells) & eWRIMS municipal surface intakes
+	r.setStage("fetching SWRCB GAMA/DDW public supply wells & eWRIMS surface water intakes")
+	if wellCount, err := r.IngestGAMADDWWells(ctx); err != nil {
+		log.Printf("[ingest] WARN: GAMA DDW wells ingest partial error: %v", err)
+	} else {
+		log.Printf("[ingest] loaded %d SWRCB GAMA/DDW public supply wells", wellCount)
+	}
+	if podCount, err := r.IngestEWRIMSSurfaceIntakes(ctx); err != nil {
+		log.Printf("[ingest] WARN: eWRIMS surface intakes ingest partial error: %v", err)
+	} else {
+		log.Printf("[ingest] loaded %d SWRCB eWRIMS active municipal surface water intakes", podCount)
+	}
+
 	// 6. Match SDWIS facilities to verified spatial coordinates (water_features)
 	r.setStage("linking SDWIS facilities to geographic coordinates")
 	linked, err := r.linkFacilitiesToFeatures(ctx)
@@ -307,6 +320,29 @@ func (r *Runner) RunReservoirsOnly(ctx context.Context) (int, error) {
 // RunCDECOnly refreshes live CA DWR CDEC reservoir storage and Sierra Nevada snowpack SWE.
 func (r *Runner) RunCDECOnly(ctx context.Context) (int, error) {
 	return r.IngestCDECLive(ctx)
+}
+
+// RunSourcesOnly refreshes SWRCB GAMA/DDW public supply wells, eWRIMS surface water intakes,
+// groundwater recharge catalog features, and CCR enrichments.
+func (r *Runner) RunSourcesOnly(ctx context.Context) (map[string]any, error) {
+	_, featCount, err := r.seedCatalog(ctx)
+	if err != nil {
+		return nil, err
+	}
+	_ = r.applySystemEnrichments(ctx)
+	wells, errW := r.IngestGAMADDWWells(ctx)
+	if errW != nil {
+		log.Printf("[ingest/sources] WARN: GAMA DDW wells: %v", errW)
+	}
+	pods, errP := r.IngestEWRIMSSurfaceIntakes(ctx)
+	if errP != nil {
+		log.Printf("[ingest/sources] WARN: eWRIMS PODs: %v", errP)
+	}
+	return map[string]any{
+		"catalogFeatures":     featCount,
+		"publicSupplyWells":   wells,
+		"ewrimsSurfaceIntake": pods,
+	}, nil
 }
 
 // RunEnrichmentRefresh refreshes bulk EPA SDWIS facilities & LCR Lead/Copper lab samples,
