@@ -298,7 +298,7 @@ export const App: React.FC = () => {
       />
 
       {/* Mobile Top Floating Bar (compact pill on left + Map button on right) */}
-      <div className="pointer-events-none safe-top absolute inset-x-3 top-0 z-20 flex items-start justify-between gap-2 lg:hidden">
+      <div className="pointer-events-none safe-top absolute inset-x-3 top-0 z-40 flex items-start justify-between gap-2 lg:hidden">
         <div className="pointer-events-auto flex items-center gap-2 rounded-xl border border-slate-700/80 bg-slate-950/88 px-2.5 py-1.5 shadow-xl backdrop-blur-xl">
           <button
             type="button"
@@ -340,7 +340,7 @@ export const App: React.FC = () => {
       </div>
 
       {/* Desktop Top-Right Map Basemap & Layer Controls */}
-      <div className="pointer-events-auto absolute right-3 top-3 z-20 hidden lg:block">
+      <div className="pointer-events-auto absolute right-3 top-3 z-40 hidden lg:block">
         <LayerControls
           basemap={basemap}
           layers={layers}
@@ -365,35 +365,41 @@ export const App: React.FC = () => {
       {/* ==================== DESKTOP LEFT EXPLORER PANEL (lg+) ==================== */}
       {sidebarOpen && (
         <aside className="pointer-events-auto absolute bottom-3 left-3 top-3 z-30 hidden w-[420px] flex-col overflow-hidden rounded-2xl border border-slate-700/75 bg-[#0b1120]/90 shadow-2xl backdrop-blur-xl lg:flex">
-          <div className="flex items-center justify-between border-b border-slate-800/90 px-4 py-3">
+          <div className="flex items-center justify-between gap-2 border-b border-slate-800/90 px-4 py-3">
             <button
               type="button"
               onClick={handleReset}
               title="Show Full Northern CA Overview"
-              className="flex items-center gap-2.5 text-left"
+              className="flex min-w-0 items-center gap-2.5 text-left"
             >
-              <div className="flex h-8 w-8 items-center justify-center rounded-xl border border-sky-500/35 bg-sky-500/15 text-sky-400">
+              <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border border-sky-500/35 bg-sky-500/15 text-sky-400">
                 <Droplets className="h-4 w-4" />
               </div>
-              <div>
+              <div className="min-w-0">
                 <div className="flex items-center gap-1.5">
-                  <h1 className="text-sm font-bold tracking-tight text-white">Water Sources</h1>
-                  <span className="rounded-full border border-sky-500/30 bg-sky-500/10 px-1.5 py-0.5 text-[10px] font-semibold text-sky-300">
-                    {activeRegionObj ? activeRegionObj.shortName : "Northern CA · SWRCB"}
-                  </span>
+                  <h1 className="whitespace-nowrap text-sm font-bold tracking-tight text-white">
+                    Water Sources
+                  </h1>
+                  {!lookup && (
+                    <span className="truncate rounded-full border border-sky-500/30 bg-sky-500/10 px-1.5 py-0.5 text-[10px] font-semibold text-sky-300">
+                      {activeRegionObj ? activeRegionObj.shortName : "Northern CA · SWRCB"}
+                    </span>
+                  )}
                 </div>
-                <p className="text-[11px] text-slate-400">SWRCB · SDWIS · Aqueducts & Treatment</p>
+                <p className="truncate text-[11px] text-slate-400">
+                  SWRCB · SDWIS · Aqueducts & Treatment
+                </p>
               </div>
             </button>
-            <div className="flex items-center gap-1">
+            <div className="flex shrink-0 items-center gap-1">
               {lookup && (
                 <button
                   type="button"
                   onClick={handleReset}
-                  title="Return to Full Bay Area View"
-                  className="inline-flex items-center gap-1 rounded-lg border border-slate-700/80 bg-slate-800/80 px-2 py-1 text-[11px] font-medium text-slate-200 hover:border-sky-400/50 hover:text-white"
+                  title="Return to Full Northern CA Overview"
+                  className="inline-flex items-center gap-1 whitespace-nowrap rounded-lg border border-slate-700/80 bg-slate-800/80 px-2 py-1 text-[11px] font-medium text-slate-200 hover:border-sky-400/50 hover:text-white"
                 >
-                  <RefreshCw className="h-3 w-3" />
+                  <RefreshCw className="h-3 w-3 shrink-0" />
                   Full View
                 </button>
               )}
@@ -773,32 +779,32 @@ export const App: React.FC = () => {
           {/* STATE 3: Expanded Full Details Sheet */}
           {lookup && mobileSheet === "detail" && (
             <>
-              <div className="flex items-center justify-between border-b border-slate-800/90 px-4 pb-2.5 pt-0.5">
-                <div>
-                  <div className="text-xs font-bold text-white">Full Supply Chain & Reports</div>
-                  <div className="text-[10px] text-slate-400">
-                    Tap Locate on any plant or reservoir to view on map
+              <div className="flex items-center justify-between gap-2 border-b border-slate-800/90 px-4 pb-2.5 pt-0.5">
+                <div className="min-w-0">
+                  <div className="truncate text-xs font-bold text-white">Full Supply Chain &amp; Reports</div>
+                  <div className="truncate text-[10px] text-slate-400">
+                    Tap Locate to view on map
                   </div>
                 </div>
-                <div className="flex items-center gap-1.5">
+                <div className="flex shrink-0 items-center gap-1.5">
                   <button
                     type="button"
                     onClick={handleReset}
-                    className="rounded-lg border border-slate-700 bg-slate-800 px-2 py-1 text-[11px] font-medium text-slate-200"
+                    className="whitespace-nowrap rounded-lg border border-slate-700 bg-slate-800 px-2 py-1 text-[11px] font-medium text-slate-200"
                   >
                     Full View
                   </button>
                   <button
                     type="button"
                     onClick={() => setMobileSheet("search")}
-                    className="rounded-lg border border-slate-700 bg-slate-800 px-2 py-1 text-[11px] font-medium text-slate-200"
+                    className="whitespace-nowrap rounded-lg border border-slate-700 bg-slate-800 px-2 py-1 text-[11px] font-medium text-slate-200"
                   >
                     Search
                   </button>
                   <button
                     type="button"
                     onClick={() => setMobileSheet("summary")}
-                    className="inline-flex items-center gap-1 rounded-lg bg-sky-500/15 border border-sky-500/40 px-2.5 py-1 text-[11px] font-semibold text-sky-200"
+                    className="inline-flex items-center gap-1 whitespace-nowrap rounded-lg border border-sky-500/40 bg-sky-500/15 px-2.5 py-1 text-[11px] font-semibold text-sky-200"
                   >
                     <ChevronDown className="h-3.5 w-3.5" />
                     Map
@@ -827,7 +833,7 @@ export const App: React.FC = () => {
 
       {/* Selected Map Feature / Aqueduct Inspector Card */}
       {selectedItem && (
-        <div className="pointer-events-auto absolute bottom-[230px] left-3 right-3 z-40 mx-auto max-w-md lg:bottom-10 lg:left-auto lg:right-3 lg:mx-0">
+        <div className="pointer-events-auto absolute bottom-[210px] left-3 right-3 z-30 mx-auto max-w-md lg:bottom-10 lg:left-auto lg:right-3 lg:z-40 lg:mx-0">
           <FeatureDetailCard
             item={selectedItem}
             onClose={() => setSelectedItem(null)}

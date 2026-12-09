@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { Layers, Map as MapIcon } from "lucide-react";
 import type { BasemapId, LayerVisibility } from "../types/water";
 
@@ -32,11 +32,23 @@ export const LayerControls: React.FC<LayerControlsProps> = ({
   onToggleLayer,
 }) => {
   const [open, setOpen] = useState(false);
+  const wrapRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const onDocDown = (e: Event) => {
+      if (wrapRef.current && !wrapRef.current.contains(e.target as Node)) {
+        setOpen(false);
+      }
+    };
+    document.addEventListener("pointerdown", onDocDown);
+    return () => document.removeEventListener("pointerdown", onDocDown);
+  }, [open]);
 
   return (
-    <div className="flex flex-col items-end gap-2">
+    <div ref={wrapRef} className="relative flex flex-col items-end">
       {/* Desktop: full basemap switcher + Layers toggle; Mobile: compact single button */}
-      <div className="flex items-center gap-1 rounded-xl border border-slate-700/80 bg-slate-950/88 p-1 shadow-xl backdrop-blur-xl">
+      <div className="flex items-center gap-1 rounded-xl border border-slate-700/80 bg-slate-950/92 p-1 shadow-xl lg:backdrop-blur-xl">
         <MapIcon className="mx-1.5 hidden h-3.5 w-3.5 text-slate-400 md:block" />
         <div className="hidden items-center gap-1 md:flex">
           {BASEMAPS.map((id) => (
@@ -57,7 +69,7 @@ export const LayerControls: React.FC<LayerControlsProps> = ({
         <button
           type="button"
           onClick={() => setOpen((v) => !v)}
-          className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px] font-medium transition md:ml-1 ${
+          className={`inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border px-2.5 py-1 text-[11px] font-medium transition md:ml-1 ${
             open
               ? "border-sky-400/60 bg-sky-500/20 text-sky-200"
               : "border-slate-700 bg-slate-900 text-slate-200 hover:bg-slate-800"
@@ -70,7 +82,7 @@ export const LayerControls: React.FC<LayerControlsProps> = ({
 
       {/* Expandable Basemap (mobile) + Legend & Layer Toggles */}
       {open && (
-        <div className="w-64 rounded-2xl border border-slate-700/80 bg-slate-950/94 p-3 shadow-2xl backdrop-blur-xl">
+        <div className="water-scroll absolute right-0 top-full z-50 mt-2 max-h-[72dvh] w-64 max-w-[calc(100vw-24px)] overflow-y-auto overscroll-contain rounded-2xl border border-slate-700/80 bg-slate-950/[0.97] p-3 shadow-2xl lg:bg-slate-950/94 lg:backdrop-blur-xl">
           <div className="mb-3 md:hidden">
             <div className="mb-1.5 text-[10px] font-semibold uppercase tracking-wider text-slate-400">
               Map Style

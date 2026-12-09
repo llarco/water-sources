@@ -29,12 +29,14 @@ type Server struct {
 	staticDir      string
 	ingestCounties []string
 
-	overviewMu      sync.RWMutex
-	overviewBuildMu sync.Mutex
-	overviewCache   *cachedPayload
+	overviewMu         sync.RWMutex
+	overviewBuildMu    sync.Mutex
+	overviewCache      *cachedPayload
+	overviewRefreshing atomic.Bool
 
-	statusMu    sync.RWMutex
-	statusCache *cachedPayload
+	statusMu         sync.RWMutex
+	statusCache      *cachedPayload
+	statusRefreshing atomic.Bool
 
 	lookupCache  *ttlPayloadCache
 	suggestCache *ttlPayloadCache
@@ -209,12 +211,29 @@ func (s *Server) getOrBuildStatus(ctx context.Context) (*cachedPayload, error) {
 		s.statusMu.RLock()
 		cached := s.statusCache
 		s.statusMu.RUnlock()
-		if cached != nil && time.Now().Before(cached.expiresAt) {
+		if cached != nil {
+			if time.Now().Before(cached.expiresAt) {
+				return cached, nil
+			}
+			// Stale-while-revalidate: serve immediately and refresh in background.
+			if s.statusRefreshing.CompareAndSwap(false, true) {
+				go func() {
+					defer s.statusRefreshing.Store(false)
+					bgCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+					defer cancel()
+					resp := s.buildStatusResponse(bgCtx)
+					if payload, err := buildCachedPayload(resp, 60*time.Second); err == nil {
+						s.statusMu.Lock()
+						s.statusCache = payload
+						s.statusMu.Unlock()
+					}
+				}()
+			}
 			return cached, nil
 		}
 	}
 	resp := s.buildStatusResponse(ctx)
-	ttl := 30 * time.Second
+	ttl := 60 * time.Second
 	if resp.IngestRunning {
 		ttl = 0
 	}
@@ -519,23 +538,39 @@ func (s *Server) getOrBuildOverview(ctx context.Context) (*cachedPayload, error)
 	s.overviewMu.RLock()
 	cached := s.overviewCache
 	s.overviewMu.RUnlock()
-	if cached != nil && time.Now().Before(cached.expiresAt) {
+	if cached != nil {
+		if time.Now().Before(cached.expiresAt) {
+			return cached, nil
+		}
+		// Stale-while-revalidate: never block a user for ~2.4s on cache expiry;
+		// serve the cached payload immediately and rebuild asynchronously.
+		if s.overviewRefreshing.CompareAndSwap(false, true) {
+			go func() {
+				defer s.overviewRefreshing.Store(false)
+				bgCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+				defer cancel()
+				_, _ = s.rebuildOverviewCache(bgCtx)
+			}()
+		}
 		return cached, nil
 	}
+	return s.rebuildOverviewCache(ctx)
+}
 
-	// Singleflight lock so concurrent requests on cache miss don't stampede PostGIS.
+func (s *Server) rebuildOverviewCache(ctx context.Context) (*cachedPayload, error) {
+	// Singleflight lock so concurrent requests on cold start don't stampede PostGIS.
 	s.overviewBuildMu.Lock()
 	defer s.overviewBuildMu.Unlock()
 
 	s.overviewMu.RLock()
-	cached = s.overviewCache
+	cached := s.overviewCache
 	s.overviewMu.RUnlock()
 	if cached != nil && time.Now().Before(cached.expiresAt) {
 		return cached, nil
 	}
 
 	resp := s.buildOverviewResponse(ctx)
-	ttl := 10 * time.Minute
+	ttl := 15 * time.Minute
 	if running, _ := s.ingestor.State(); running {
 		ttl = 15 * time.Second
 	}

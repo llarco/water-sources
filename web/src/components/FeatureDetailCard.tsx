@@ -46,7 +46,7 @@ export const FeatureDetailCard: React.FC<FeatureDetailCardProps> = ({
         : "text-sky-400";
 
   return (
-    <div className="w-full max-w-md rounded-2xl border border-slate-700/80 bg-slate-950/92 p-4 shadow-2xl backdrop-blur-xl">
+    <div className="water-scroll max-h-[45dvh] w-full max-w-md overflow-y-auto overscroll-contain rounded-2xl border border-slate-700/80 bg-slate-950/[0.97] p-4 shadow-2xl lg:max-h-[70vh] lg:bg-slate-950/92 lg:backdrop-blur-xl">
       <div className="flex items-start justify-between gap-2">
         <div>
           <div className={`flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-wider ${headerAccent}`}>
