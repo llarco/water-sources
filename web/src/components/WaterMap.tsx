@@ -1,5 +1,6 @@
 import React, { useEffect, useRef } from "react";
 import maplibregl, { type StyleSpecification } from "maplibre-gl";
+import { fetchWaterMains } from "../api/water";
 import type {
   BasemapId,
   GeoJSONCollection,
@@ -216,6 +217,9 @@ export const WaterMap: React.FC<WaterMapProps> = ({
     setSrc("background-canals", bgCanalsFC);
     setSrc("aqueducts", aqueductsFC);
     setSrc("water-features", featuresFC);
+    if (!vis.waterMains) {
+      setSrc("water-mains", EMPTY_FC);
+    }
 
     // User GPS blue dot (when location detected and not duplicating the lookup pin)
     if (userMarkerRef.current) {
@@ -325,41 +329,88 @@ export const WaterMap: React.FC<WaterMapProps> = ({
       },
     });
 
-    // 3. Active Aqueducts & Conveyance Pipelines (glow + core + animated flow dashes)
+    // 2b. Permit-Verified Street Water Mains (SF DataSF Street-Use Permits + SF Street Centerlines)
+    map.addSource("water-mains", { type: "geojson", data: EMPTY_FC as unknown as GeoJSON.GeoJSON });
+    map.addLayer({
+      id: "water-mains-local",
+      type: "line",
+      source: "water-mains",
+      filter: ["!=", ["get", "isFeeder"], true],
+      minzoom: 12.5,
+      layout: { "line-cap": "round", "line-join": "round" },
+      paint: {
+        "line-color": "#38bdf8",
+        "line-width": ["interpolate", ["linear"], ["zoom"], 12.5, 1.1, 15, 2.2],
+        "line-opacity": 0.62,
+      },
+    });
+    map.addLayer({
+      id: "water-mains-feeder",
+      type: "line",
+      source: "water-mains",
+      filter: ["==", ["get", "isFeeder"], true],
+      minzoom: 11.2,
+      layout: { "line-cap": "round", "line-join": "round" },
+      paint: {
+        "line-color": "#22d3ee",
+        "line-width": ["interpolate", ["linear"], ["zoom"], 11.2, 1.6, 14.5, 3.2],
+        "line-opacity": 0.88,
+      },
+    });
+
+    // 3. Active Aqueducts & Conveyance Pipelines
+    //    - accuracy == "surveyed": SOLID glowing line + animated flow dashes
+    //    - accuracy != "surveyed": DASHED line (underground tunnels / approximate corridors)
     map.addSource("aqueducts", { type: "geojson", data: EMPTY_FC as unknown as GeoJSON.GeoJSON });
     map.addLayer({
       id: "aqueducts-glow",
       type: "line",
       source: "aqueducts",
+      filter: ["==", ["get", "accuracy"], "surveyed"],
       layout: { "line-cap": "round", "line-join": "round" },
       paint: {
         "line-color": ["coalesce", ["get", "color"], "#38bdf8"],
         "line-width": 10,
         "line-blur": 6,
-        "line-opacity": 0.38,
+        "line-opacity": 0.4,
       },
     });
     map.addLayer({
       id: "aqueducts-core",
       type: "line",
       source: "aqueducts",
+      filter: ["==", ["get", "accuracy"], "surveyed"],
       layout: { "line-cap": "round", "line-join": "round" },
       paint: {
         "line-color": ["coalesce", ["get", "color"], "#38bdf8"],
-        "line-width": 3.5,
-        "line-opacity": 0.92,
+        "line-width": 3.6,
+        "line-opacity": 0.95,
       },
     });
     map.addLayer({
       id: "aqueducts-flow",
       type: "line",
       source: "aqueducts",
+      filter: ["==", ["get", "accuracy"], "surveyed"],
       layout: { "line-cap": "round", "line-join": "round" },
       paint: {
         "line-color": "#ffffff",
         "line-width": 2,
         "line-opacity": 0.72,
         "line-dasharray": [0, 4, 3],
+      },
+    });
+    map.addLayer({
+      id: "aqueducts-approx",
+      type: "line",
+      source: "aqueducts",
+      filter: ["!=", ["get", "accuracy"], "surveyed"],
+      layout: { "line-cap": "butt", "line-join": "round" },
+      paint: {
+        "line-color": ["coalesce", ["get", "color"], "#38bdf8"],
+        "line-width": 2.8,
+        "line-opacity": 0.85,
+        "line-dasharray": [3, 2.5],
       },
     });
 
@@ -498,26 +549,86 @@ export const WaterMap: React.FC<WaterMapProps> = ({
       hoverPopup.remove();
     });
 
-    map.on("mouseenter", "aqueducts-core", (e) => {
-      map.getCanvas().style.cursor = "pointer";
-      const feat = e.features?.[0];
-      if (!feat) return;
-      const p = feat.properties ?? {};
-      hoverPopup
-        .setLngLat(e.lngLat)
-        .setHTML(
-          `<div class="text-[10px] font-semibold uppercase tracking-wider text-sky-400">Aqueduct / Conveyance</div>
-           <div class="mt-0.5 text-xs font-semibold text-white">${p.name ?? ""}</div>
-           <div class="text-[10px] text-slate-400">${p.operator ?? ""} ${p.lengthMiles ? `· ${p.lengthMiles} mi` : ""}</div>`,
-        )
-        .addTo(map);
-    });
-    map.on("mouseleave", "aqueducts-core", () => {
-      map.getCanvas().style.cursor = "";
-      hoverPopup.remove();
-    });
+    for (const aqLayer of ["aqueducts-core", "aqueducts-approx"]) {
+      map.on("mouseenter", aqLayer, (e) => {
+        map.getCanvas().style.cursor = "pointer";
+        const feat = e.features?.[0];
+        if (!feat) return;
+        const p = feat.properties ?? {};
+        const acc = String(p.accuracy ?? "") === "surveyed" ? "Surveyed GIS Path" : "Underground / Approximate";
+        hoverPopup
+          .setLngLat(e.lngLat)
+          .setHTML(
+            `<div class="text-[10px] font-semibold uppercase tracking-wider text-sky-400">${acc}</div>
+             <div class="mt-0.5 text-xs font-semibold text-white">${p.name ?? ""}</div>
+             <div class="text-[10px] text-slate-400">${p.operator ?? ""} ${p.lengthMiles ? `· ${p.lengthMiles} mi` : ""}</div>`,
+          )
+          .addTo(map);
+      });
+      map.on("mouseleave", aqLayer, () => {
+        map.getCanvas().style.cursor = "";
+        hoverPopup.remove();
+      });
+    }
 
-    // Click handlers (priority: water-feature -> aqueduct -> boundary/point lookup)
+    for (const mLayer of ["water-mains-feeder", "water-mains-local"]) {
+      map.on("mouseenter", mLayer, (e) => {
+        map.getCanvas().style.cursor = "pointer";
+        const feat = e.features?.[0];
+        if (!feat) return;
+        const p = feat.properties ?? {};
+        const diam = Number(p.diameterInches ?? 0);
+        const badge = p.isFeeder ? "Feeder Water Main" : "Street Water Main";
+        hoverPopup
+          .setLngLat(e.lngLat)
+          .setHTML(
+            `<div class="text-[10px] font-semibold uppercase tracking-wider text-cyan-300">${badge}${diam ? ` · ${diam}"` : ""}</div>
+             <div class="mt-0.5 text-xs font-semibold text-white">${p.streetName ?? ""}</div>
+             <div class="text-[10px] text-slate-400">${p.fromStreet && p.toStreet ? `${p.fromStreet} – ${p.toStreet}` : (p.material || "SFPUC Permit Record")}</div>`,
+          )
+          .addTo(map);
+      });
+      map.on("mouseleave", mLayer, () => {
+        map.getCanvas().style.cursor = "";
+        hoverPopup.remove();
+      });
+    }
+
+    // Viewport-driven permit-verified SF street water mains loader
+    let mainsTimer: number | null = null;
+    const refreshViewportMains = () => {
+      if (mainsTimer) window.clearTimeout(mainsTimer);
+      mainsTimer = window.setTimeout(async () => {
+        const src = map.getSource("water-mains") as maplibregl.GeoJSONSource | undefined;
+        if (!src) return;
+        const z = map.getZoom();
+        if (!dataRef.current.layers.waterMains || z < 11.2) {
+          src.setData(EMPTY_FC as unknown as GeoJSON.GeoJSON);
+          return;
+        }
+        const b = map.getBounds();
+        // Only query if viewport intersects San Francisco bounding box
+        if (b.getEast() < -122.53 || b.getWest() > -122.34 || b.getNorth() < 37.69 || b.getSouth() > 37.84) {
+          src.setData(EMPTY_FC as unknown as GeoJSON.GeoJSON);
+          return;
+        }
+        try {
+          const fc = await fetchWaterMains(
+            [b.getWest(), b.getSouth(), b.getEast(), b.getNorth()],
+            z,
+          );
+          if (dataRef.current.layers.waterMains) {
+            src.setData(fc as unknown as GeoJSON.GeoJSON);
+          }
+        } catch {
+          // ignore transient viewport fetch error
+        }
+      }, 240);
+    };
+    map.on("moveend", refreshViewportMains);
+    refreshViewportMains();
+
+    // Click handlers (priority: water-feature -> aqueduct -> water-main -> boundary)
     map.on("click", (e) => {
       const pointFeatures = map.queryRenderedFeatures(e.point, {
         layers: ["water-features-dot", "water-features-halo"],
@@ -546,7 +657,7 @@ export const WaterMap: React.FC<WaterMapProps> = ({
       }
 
       const aqFeatures = map.queryRenderedFeatures(e.point, {
-        layers: ["aqueducts-core", "aqueducts-glow"],
+        layers: ["aqueducts-core", "aqueducts-glow", "aqueducts-approx"],
       });
       if (aqFeatures.length > 0) {
         const p = aqFeatures[0].properties ?? {};
@@ -560,7 +671,37 @@ export const WaterMap: React.FC<WaterMapProps> = ({
           destinationName: String(p.destinationName ?? ""),
           description: String(p.description ?? ""),
           dataSource: String(p.dataSource ?? ""),
+          accuracy: String(p.accuracy ?? "approximate"),
           systemPwsids: parseArrayProp(p.systemPwsids),
+        });
+        return;
+      }
+
+      const mainFeatures = map.queryRenderedFeatures(e.point, {
+        layers: ["water-mains-feeder", "water-mains-local"],
+      });
+      if (mainFeatures.length > 0) {
+        const p = mainFeatures[0].properties ?? {};
+        const between =
+          p.fromStreet && p.toStreet
+            ? ` (${p.fromStreet} to ${p.toStreet})`
+            : p.fromStreet
+              ? ` (near ${p.fromStreet})`
+              : "";
+        callbacksRef.current.onSelectItem({
+          kind: "water_main",
+          slug: String(p.cnn ?? ""),
+          name: `${p.streetName ?? "Water Main"}${between}`,
+          county: "SAN FRANCISCO",
+          diameterInches: Number(p.diameterInches ?? 0),
+          material: String(p.material ?? ""),
+          isFeeder: Boolean(p.isFeeder),
+          latestPermit: String(p.latestPermit ?? ""),
+          latestDate: String(p.latestDate ?? ""),
+          permitCount: Number(p.permitCount ?? 1),
+          description: String(p.purpose ?? "Water main verified via SF Public Works street excavation permit."),
+          dataSource: String(p.dataSource ?? "DataSF Street-Use Permits"),
+          accuracy: "permit",
         });
         return;
       }

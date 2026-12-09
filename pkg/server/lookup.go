@@ -260,20 +260,20 @@ func (s *Server) buildLookupResponse(ctx context.Context, q QueryLocation, prima
 	// 3b. Aqueducts linked to ANY system in the supply chain (plus background aqueducts)
 	aRows, err := s.pool.Query(ctx, `
 		SELECT slug, name, operator, system_pwsids, length_miles,
-			source_name, destination_name, color, description, data_source,
+			source_name, destination_name, color, description, data_source, COALESCE(accuracy, 'approximate'),
 			ST_AsGeoJSON(geom, 5),
 			ST_XMin(geom), ST_YMin(geom), ST_XMax(geom), ST_YMax(geom),
 			(system_pwsids && $1::text[]) AS is_matched
 		FROM aqueducts
-		ORDER BY is_matched DESC, length_miles DESC
+		ORDER BY is_matched DESC, accuracy DESC, length_miles DESC
 	`, orderedPWSIDs)
 	if err == nil {
 		for aRows.Next() {
-			var slug, name, op, src, dst, color, desc, dataSrc, gj string
+			var slug, name, op, src, dst, color, desc, dataSrc, accuracy, gj string
 			var pwsids []string
 			var lengthMi, x1, y1, x2, y2 float64
 			var isMatched bool
-			if err := aRows.Scan(&slug, &name, &op, &pwsids, &lengthMi, &src, &dst, &color, &desc, &dataSrc, &gj, &x1, &y1, &x2, &y2, &isMatched); err != nil {
+			if err := aRows.Scan(&slug, &name, &op, &pwsids, &lengthMi, &src, &dst, &color, &desc, &dataSrc, &accuracy, &gj, &x1, &y1, &x2, &y2, &isMatched); err != nil {
 				continue
 			}
 			feat := GeoJSONFeature{
@@ -292,6 +292,7 @@ func (s *Server) buildLookupResponse(ctx context.Context, q QueryLocation, prima
 					"color":           color,
 					"description":     desc,
 					"dataSource":      dataSrc,
+					"accuracy":        accuracy,
 					"matched":         isMatched,
 				},
 			}

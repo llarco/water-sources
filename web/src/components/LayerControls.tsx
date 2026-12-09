@@ -10,7 +10,8 @@ interface LayerControlsProps {
 }
 
 const LAYER_ITEMS: { key: keyof LayerVisibility; label: string; color: string }[] = [
-  { key: "aqueducts", label: "Aqueducts & Pipelines", color: "bg-sky-400" },
+  { key: "aqueducts", label: "Aqueducts & Tunnels", color: "bg-sky-400" },
+  { key: "waterMains", label: "Street Water Mains (SF Permits)", color: "bg-cyan-300" },
   { key: "reservoirs", label: "Reservoirs", color: "bg-sky-300" },
   { key: "treatmentPlants", label: "Treatment & UV Plants", color: "bg-amber-400" },
   { key: "intakesAndCreeks", label: "Creeks & Intakes", color: "bg-emerald-400" },
@@ -111,8 +112,18 @@ export const LayerControls: React.FC<LayerControlsProps> = ({
               </label>
             ))}
           </div>
-          <div className="mt-2.5 border-t border-slate-800 pt-2 text-[10px] text-slate-400">
-            Tap any marker, aqueduct, or service area to inspect.
+          <div className="mt-2.5 space-y-1 border-t border-slate-800 pt-2 text-[10px] text-slate-400">
+            <div className="flex items-center gap-2">
+              <span className="inline-block h-0.5 w-6 bg-sky-400" />
+              <span>Solid = Surveyed GIS / Permit-Verified</span>
+            </div>
+            <div className="flex items-center gap-2">
+              <span className="inline-block h-0.5 w-6 border-t-2 border-dashed border-sky-400/80" />
+              <span>Dashed = Underground / Approximate</span>
+            </div>
+            <div className="pt-0.5 text-slate-500">
+              Zoom into San Francisco to reveal permit-verified street water mains.
+            </div>
           </div>
         </div>
       )}

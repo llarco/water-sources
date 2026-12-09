@@ -52,6 +52,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/lookup", s.handleLookup)
 	mux.HandleFunc("GET /api/system/{pwsid}", s.handleSystem)
 	mux.HandleFunc("GET /api/suggest", s.handleSuggest)
+	mux.HandleFunc("GET /api/mains", s.handleWaterMains)
 	mux.HandleFunc("POST /api/ingest", s.handleTriggerIngest)
 	mux.HandleFunc("/", s.handleSPA)
 
@@ -110,6 +111,7 @@ func (s *Server) getCounts(ctx context.Context) StatusCounts {
 	_ = s.pool.QueryRow(ctx, `SELECT COUNT(*) FROM wholesale_links`).Scan(&c.WholesaleLinks)
 	_ = s.pool.QueryRow(ctx, `SELECT COUNT(*) FROM aqueducts`).Scan(&c.Aqueducts)
 	_ = s.pool.QueryRow(ctx, `SELECT COUNT(*) FROM water_features`).Scan(&c.WaterFeatures)
+	_ = s.pool.QueryRow(ctx, `SELECT COUNT(*) FROM water_mains`).Scan(&c.WaterMains)
 	return c
 }
 
@@ -161,17 +163,17 @@ func (s *Server) handleOverview(w http.ResponseWriter, r *http.Request) {
 
 	aRows, err := s.pool.Query(ctx, `
 		SELECT slug, name, operator, system_pwsids, length_miles,
-			source_name, destination_name, color, description, data_source,
+			source_name, destination_name, color, description, data_source, COALESCE(accuracy, 'approximate'),
 			ST_AsGeoJSON(geom, 5)
 		FROM aqueducts
-		ORDER BY length_miles DESC
+		ORDER BY accuracy DESC, length_miles DESC
 	`)
 	if err == nil {
 		for aRows.Next() {
-			var slug, name, op, src, dst, color, desc, dataSrc, gj string
+			var slug, name, op, src, dst, color, desc, dataSrc, accuracy, gj string
 			var pwsids []string
 			var lengthMi float64
-			if aRows.Scan(&slug, &name, &op, &pwsids, &lengthMi, &src, &dst, &color, &desc, &dataSrc, &gj) == nil {
+			if aRows.Scan(&slug, &name, &op, &pwsids, &lengthMi, &src, &dst, &color, &desc, &dataSrc, &accuracy, &gj) == nil {
 				resp.Aqueducts.Features = append(resp.Aqueducts.Features, GeoJSONFeature{
 					Type:     "Feature",
 					ID:       "aqueduct-" + slug,
@@ -188,6 +190,7 @@ func (s *Server) handleOverview(w http.ResponseWriter, r *http.Request) {
 						"color":           color,
 						"description":     desc,
 						"dataSource":      dataSrc,
+						"accuracy":        accuracy,
 						"matched":         true,
 					},
 				})
@@ -395,8 +398,76 @@ func (s *Server) handleSuggest(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+func (s *Server) handleWaterMains(w http.ResponseWriter, r *http.Request) {
+	bboxStr := strings.TrimSpace(r.URL.Query().Get("bbox"))
+	parts := strings.Split(bboxStr, ",")
+	if len(parts) != 4 {
+		writeError(w, http.StatusBadRequest, "bbox=minLon,minLat,maxLon,maxLat is required")
+		return
+	}
+	minLon, e1 := strconv.ParseFloat(strings.TrimSpace(parts[0]), 64)
+	minLat, e2 := strconv.ParseFloat(strings.TrimSpace(parts[1]), 64)
+	maxLon, e3 := strconv.ParseFloat(strings.TrimSpace(parts[2]), 64)
+	maxLat, e4 := strconv.ParseFloat(strings.TrimSpace(parts[3]), 64)
+	if e1 != nil || e2 != nil || e3 != nil || e4 != nil {
+		writeError(w, http.StatusBadRequest, "invalid bbox coordinates")
+		return
+	}
+	zoom, _ := strconv.ParseFloat(r.URL.Query().Get("zoom"), 64)
+	feedersOnly := zoom > 0 && zoom < 13.0
+
+	query := `
+		SELECT cnn, street_name, from_street, to_street,
+			diameter_inches, is_feeder, material,
+			latest_permit, latest_date, purpose, permit_count, source,
+			ST_AsGeoJSON(geom, 5)
+		FROM water_mains
+		WHERE geom && ST_MakeEnvelope($1, $2, $3, $4, 4326)
+	`
+	if feedersOnly {
+		query += ` AND is_feeder = TRUE`
+	}
+	query += ` ORDER BY is_feeder DESC, diameter_inches DESC, permit_count DESC LIMIT 2500`
+
+	fc := emptyFeatureCollection()
+	rows, err := s.pool.Query(r.Context(), query, minLon, minLat, maxLon, maxLat)
+	if err == nil {
+		for rows.Next() {
+			var cnn, street, fromSt, toSt, mat, permit, dt, purpose, src, gj string
+			var diam, pcnt int
+			var feeder bool
+			if rows.Scan(&cnn, &street, &fromSt, &toSt, &diam, &feeder, &mat, &permit, &dt, &purpose, &pcnt, &src, &gj) == nil {
+				fc.Features = append(fc.Features, GeoJSONFeature{
+					Type:     "Feature",
+					ID:       "main-" + cnn,
+					Geometry: json.RawMessage(gj),
+					Properties: map[string]any{
+						"cnn":            cnn,
+						"kind":           "water_main",
+						"streetName":     street,
+						"fromStreet":     fromSt,
+						"toStreet":       toSt,
+						"diameterInches": diam,
+						"isFeeder":       feeder,
+						"material":       mat,
+						"latestPermit":   permit,
+						"latestDate":     dt,
+						"purpose":        purpose,
+						"permitCount":    pcnt,
+						"dataSource":     src,
+						"accuracy":       "permit",
+					},
+				})
+			}
+		}
+		rows.Close()
+	}
+	writeJSON(w, http.StatusOK, fc)
+}
+
 func (s *Server) handleTriggerIngest(w http.ResponseWriter, r *http.Request) {
-	if strings.EqualFold(strings.TrimSpace(r.URL.Query().Get("only")), "aqueducts") {
+	only := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("only")))
+	if only == "aqueducts" {
 		n, err := s.ingestor.RunAqueductsOnly(r.Context())
 		if err != nil {
 			writeError(w, http.StatusInternalServerError, err.Error())
@@ -405,6 +476,18 @@ func (s *Server) handleTriggerIngest(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]any{
 			"status":            "completed",
 			"upgradedAqueducts": n,
+		})
+		return
+	}
+	if only == "mains" {
+		n, err := s.ingestor.RunMainsOnly(r.Context())
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{
+			"status":     "completed",
+			"waterMains": n,
 		})
 		return
 	}

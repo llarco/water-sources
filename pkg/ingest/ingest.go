@@ -189,6 +189,14 @@ func (r *Runner) Run(ctx context.Context, opts Options) error {
 		log.Printf("[ingest] updated SAFER risk status for %d systems", saferCount)
 	}
 
+	// 9. Reconstruct SF street-level water mains from DataSF public excavation permits + street centerlines
+	r.setStage("reconstructing SF water mains from DataSF excavation permits")
+	if mainsCount, err := r.ingestSFWaterMains(ctx); err != nil {
+		log.Printf("[ingest] WARN: SF water mains ingest failed (continuing): %v", err)
+	} else {
+		log.Printf("[ingest] loaded %d permit-verified SF street water mains", mainsCount)
+	}
+
 	// Final counts from DB
 	var dbSystems, dbBoundaries, dbFacilities, dbAqueducts int
 	_ = r.pool.QueryRow(ctx, `SELECT COUNT(*) FROM water_systems`).Scan(&dbSystems)
@@ -217,6 +225,11 @@ func (r *Runner) RunAqueductsOnly(ctx context.Context) (int, error) {
 		return 0, err
 	}
 	return r.ingestDWRAqueducts(ctx)
+}
+
+// RunMainsOnly ingests permit-verified street-level water mains from public municipal open data.
+func (r *Runner) RunMainsOnly(ctx context.Context) (int, error) {
+	return r.ingestSFWaterMains(ctx)
 }
 
 func (r *Runner) seedCatalog(ctx context.Context) (int, int, error) {

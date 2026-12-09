@@ -146,6 +146,7 @@ export interface StatusCounts {
   wholesaleLinks: number;
   aqueducts: number;
   waterFeatures: number;
+  waterMains?: number;
 }
 
 export interface IngestRunSummary {
@@ -182,7 +183,7 @@ export interface SuggestResponse {
 }
 
 export interface SelectedMapItem {
-  kind: "water_feature" | "aqueduct";
+  kind: "water_feature" | "aqueduct" | "water_main";
   slug: string;
   name: string;
   featureType?: string;
@@ -200,6 +201,13 @@ export interface SelectedMapItem {
   description?: string;
   sourceUrl?: string;
   dataSource?: string;
+  accuracy?: string;
+  diameterInches?: number;
+  material?: string;
+  isFeeder?: boolean;
+  latestPermit?: string;
+  latestDate?: string;
+  permitCount?: number;
   sdwisFacilities?: string[];
   treatments?: string[];
   systemPwsids?: string[];
@@ -210,6 +218,7 @@ export type BasemapId = "dark" | "vector" | "terrain" | "satellite";
 export interface LayerVisibility {
   serviceBoundaries: boolean;
   aqueducts: boolean;
+  waterMains: boolean;
   backgroundCanals: boolean;
   reservoirs: boolean;
   treatmentPlants: boolean;

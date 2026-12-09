@@ -15,8 +15,14 @@ export const FeatureDetailCard: React.FC<FeatureDetailCardProps> = ({
 }) => {
   const typeLabel =
     item.kind === "aqueduct"
-      ? "Aqueduct / Conveyance"
-      : (item.featureType ?? "Water Feature").replace(/_/g, " ");
+      ? item.accuracy === "surveyed"
+        ? "Surveyed Aqueduct (GIS)"
+        : "Underground / Approximate Corridor"
+      : item.kind === "water_main"
+        ? item.isFeeder
+          ? "Feeder Water Main (Permit-Verified)"
+          : "Street Water Main (Permit-Verified)"
+        : (item.featureType ?? "Water Feature").replace(/_/g, " ");
 
   return (
     <div className="w-full max-w-md rounded-2xl border border-slate-700/80 bg-slate-950/92 p-4 shadow-2xl backdrop-blur-xl">
@@ -51,6 +57,26 @@ export const FeatureDetailCard: React.FC<FeatureDetailCardProps> = ({
 
       {/* Stats row */}
       <div className="mt-3 flex flex-wrap gap-2">
+        {item.diameterInches && item.diameterInches > 0 ? (
+          <span className="rounded-lg bg-cyan-500/15 border border-cyan-500/30 px-2.5 py-1 text-[11px] font-semibold text-cyan-200">
+            {item.diameterInches}&quot; Pipe
+          </span>
+        ) : null}
+        {item.material ? (
+          <span className="rounded-lg bg-slate-900 px-2.5 py-1 text-[11px] font-medium text-slate-200">
+            {item.material}
+          </span>
+        ) : null}
+        {item.latestPermit ? (
+          <span className="rounded-lg bg-slate-900 px-2.5 py-1 font-mono text-[11px] text-sky-300">
+            Permit {item.latestPermit}{item.latestDate ? ` (${item.latestDate})` : ""}
+          </span>
+        ) : null}
+        {item.permitCount && item.permitCount > 1 ? (
+          <span className="rounded-lg bg-slate-900 px-2.5 py-1 text-[11px] text-slate-300">
+            {item.permitCount} permits on block
+          </span>
+        ) : null}
         {item.lengthMiles && item.lengthMiles > 0 ? (
           <span className="rounded-lg bg-slate-900 px-2.5 py-1 text-[11px] font-medium text-sky-300">
             Length: {item.lengthMiles} miles

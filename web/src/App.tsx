@@ -57,6 +57,7 @@ export const App: React.FC = () => {
   const [layers, setLayers] = useState<LayerVisibility>({
     serviceBoundaries: true,
     aqueducts: true,
+    waterMains: true,
     backgroundCanals: true,
     reservoirs: true,
     treatmentPlants: true,

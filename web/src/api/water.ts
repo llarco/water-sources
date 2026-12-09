@@ -1,4 +1,5 @@
 import type {
+  GeoJSONCollection,
   LookupResponse,
   OverviewResponse,
   StatusResponse,
@@ -60,6 +61,17 @@ export function lookupPWSID(pwsid: string): Promise<LookupResponse> {
 export function fetchSuggestions(query: string): Promise<SuggestResponse> {
   const params = new URLSearchParams({ q: query });
   return fetchJSON<SuggestResponse>(apiUrl(`api/suggest?${params.toString()}`));
+}
+
+export function fetchWaterMains(
+  bbox: [number, number, number, number],
+  zoom: number,
+): Promise<GeoJSONCollection> {
+  const params = new URLSearchParams({
+    bbox: bbox.map((n) => n.toFixed(5)).join(","),
+    zoom: zoom.toFixed(1),
+  });
+  return fetchJSON<GeoJSONCollection>(apiUrl(`api/mains?${params.toString()}`));
 }
 
 export function triggerIngest(): Promise<{ status: string }> {

@@ -8,6 +8,7 @@ go_library(
         "ingest.go",
         "sabl.go",
         "sdwis.go",
+        "sf_water_mains.go",
     ],
     importpath = "github.com/llarco/water-sources/pkg/ingest",
     visibility = ["//visibility:public"],

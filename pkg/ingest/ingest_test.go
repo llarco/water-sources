@@ -38,3 +38,14 @@ func TestFacilityTypeName(t *testing.T) {
 		t.Fatalf("unexpected CC name: %s", got)
 	}
 }
+
+func TestExtractPipeDetails(t *testing.T) {
+	d, mat, feeder := extractPipeDetails("WD 2742 16-inch Ductile Iron Water Main Installation on 7th St")
+	if d != 16 || !strings.Contains(mat, "Ductile Iron") || !feeder {
+		t.Fatalf("unexpected details: d=%d mat=%q feeder=%v", d, mat, feeder)
+	}
+	d2, mat2, feeder2 := extractPipeDetails("8-Inch ERDIP Water Main Replacement")
+	if d2 != 8 || !strings.Contains(mat2, "ERDIP") || feeder2 {
+		t.Fatalf("unexpected details: d=%d mat=%q feeder=%v", d2, mat2, feeder2)
+	}
+}

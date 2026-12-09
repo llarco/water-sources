@@ -163,6 +163,7 @@ type StatusCounts struct {
 	WholesaleLinks    int `json:"wholesaleLinks"`
 	Aqueducts         int `json:"aqueducts"`
 	WaterFeatures     int `json:"waterFeatures"`
+	WaterMains        int `json:"waterMains"`
 }
 
 type IngestRunSummary struct {

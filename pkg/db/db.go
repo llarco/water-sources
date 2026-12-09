@@ -278,10 +278,33 @@ var schemaStatements = []string{
 		color TEXT DEFAULT '#38bdf8',
 		description TEXT DEFAULT '',
 		data_source TEXT DEFAULT '',
+		accuracy TEXT DEFAULT 'approximate',
 		geom geometry(MultiLineString, 4326) NOT NULL
 	)`,
 
+	`ALTER TABLE aqueducts ADD COLUMN IF NOT EXISTS accuracy TEXT DEFAULT 'approximate'`,
+
 	`CREATE INDEX IF NOT EXISTS idx_aqueducts_geom ON aqueducts USING GIST (geom)`,
+
+	`CREATE TABLE IF NOT EXISTS water_mains (
+		cnn TEXT PRIMARY KEY,
+		pwsid TEXT DEFAULT 'CA3810011',
+		street_name TEXT DEFAULT '',
+		from_street TEXT DEFAULT '',
+		to_street TEXT DEFAULT '',
+		diameter_inches INTEGER DEFAULT 0,
+		is_feeder BOOLEAN DEFAULT FALSE,
+		material TEXT DEFAULT '',
+		latest_permit TEXT DEFAULT '',
+		latest_date TEXT DEFAULT '',
+		purpose TEXT DEFAULT '',
+		permit_count INTEGER DEFAULT 1,
+		source TEXT DEFAULT 'DataSF Street-Use Permits + SF Street Centerlines',
+		geom geometry(LineString, 4326) NOT NULL
+	)`,
+
+	`CREATE INDEX IF NOT EXISTS idx_water_mains_geom ON water_mains USING GIST (geom)`,
+	`CREATE INDEX IF NOT EXISTS idx_water_mains_feeder ON water_mains (is_feeder)`,
 
 	`CREATE TABLE IF NOT EXISTS water_features (
 		slug TEXT PRIMARY KEY,
