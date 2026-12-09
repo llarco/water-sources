@@ -166,6 +166,7 @@ export const WaterMap: React.FC<WaterMapProps> = ({
   const userMarkerRef = useRef<maplibregl.Marker | null>(null);
   const animFrameRef = useRef<number | null>(null);
   const styleLoadedRef = useRef(false);
+  const refreshMainsRef = useRef<(() => void) | null>(null);
 
   const callbacksRef = useRef({ onSelectItem, onMapClickLookup, onSelectPWSID });
   callbacksRef.current = { onSelectItem, onMapClickLookup, onSelectPWSID };
@@ -206,6 +207,8 @@ export const WaterMap: React.FC<WaterMapProps> = ({
     setSrc("water-features", featuresFC);
     if (!vis.waterMains) {
       setSrc("water-mains", EMPTY_FC);
+    } else {
+      refreshMainsRef.current?.();
     }
 
     // Environmental / Military Cleanup Sites (EPA Superfund NPL, USACE FUDS, DTSC EnviroStor, EPA DoD PFAS)
@@ -273,6 +276,7 @@ export const WaterMap: React.FC<WaterMapProps> = ({
   };
 
   const installVectorLayers = (map: maplibregl.Map) => {
+    if (map.getSource("service-boundaries")) return;
     // 1. Service Area Boundaries
     map.addSource("service-boundaries", { type: "geojson", data: EMPTY_FC as unknown as GeoJSON.GeoJSON });
     map.addLayer({
@@ -657,6 +661,15 @@ export const WaterMap: React.FC<WaterMapProps> = ({
         "text-halo-width": 1.6,
       },
     });
+  };
+
+  // Register interactive handlers ONCE per MapLibre instance (survives all basemap switches cleanly)
+  const bindMapInteractions = (map: maplibregl.Map) => {
+    const queryLayers = (point: maplibregl.PointLike, ids: string[]) => {
+      const existing = ids.filter((id) => Boolean(map.getLayer(id)));
+      if (existing.length === 0) return [];
+      return map.queryRenderedFeatures(point, { layers: existing });
+    };
 
     // Hover popup for markers & aqueducts
     const hoverPopup = new maplibregl.Popup({
@@ -770,7 +783,7 @@ export const WaterMap: React.FC<WaterMapProps> = ({
           .setHTML(
             `<div class="text-[10px] font-semibold uppercase tracking-wider text-cyan-300">${badge}${diam ? ` · ${diam}"` : ""}</div>
              <div class="mt-0.5 text-xs font-semibold text-white">${p.streetName ?? ""}</div>
-             <div class="text-[10px] text-slate-400">${p.fromStreet && p.toStreet ? `${p.fromStreet} – ${p.toStreet}` : (p.material || "SFPUC Permit Record")}</div>`,
+             <div class="text-[10px] text-slate-400">${p.fromStreet && p.toStreet ? `${p.fromStreet} – ${p.toStreet}` : (p.fromStreet || p.material || "Bay Area Water Main GIS")}</div>`,
           )
           .addTo(map);
       });
@@ -780,7 +793,7 @@ export const WaterMap: React.FC<WaterMapProps> = ({
       });
     }
 
-    // Viewport-driven permit-verified SF street water mains loader
+    // Viewport-driven Bay Area street water mains loader
     let mainsTimer: number | null = null;
     const refreshViewportMains = () => {
       if (mainsTimer) window.clearTimeout(mainsTimer);
@@ -794,7 +807,7 @@ export const WaterMap: React.FC<WaterMapProps> = ({
         }
         const b = map.getBounds();
         // Query whenever viewport intersects the 9-county Bay Area bounding box
-        if (b.getEast() < -123.5 || b.getWest() > -121.3 || b.getNorth() < 37.0 || b.getSouth() > 38.8) {
+        if (b.getEast() < -123.6 || b.getWest() > -121.2 || b.getNorth() < 36.85 || b.getSouth() > 38.95) {
           src.setData(EMPTY_FC as unknown as GeoJSON.GeoJSON);
           return;
         }
@@ -803,22 +816,23 @@ export const WaterMap: React.FC<WaterMapProps> = ({
             [b.getWest(), b.getSouth(), b.getEast(), b.getNorth()],
             z,
           );
-          if (dataRef.current.layers.waterMains) {
-            src.setData(fc as unknown as GeoJSON.GeoJSON);
+          if (dataRef.current.layers.waterMains && map.getSource("water-mains")) {
+            (map.getSource("water-mains") as maplibregl.GeoJSONSource).setData(
+              fc as unknown as GeoJSON.GeoJSON,
+            );
           }
         } catch {
           // ignore transient viewport fetch error
         }
       }, 240);
     };
+    refreshMainsRef.current = refreshViewportMains;
     map.on("moveend", refreshViewportMains);
     refreshViewportMains();
 
-    // Click handlers (priority: water-feature -> aqueduct -> water-main -> boundary)
+    // Click handlers (priority: water-feature -> env-points -> pfas -> aqueduct -> water-main -> env-poly -> boundary)
     map.on("click", (e) => {
-      const pointFeatures = map.queryRenderedFeatures(e.point, {
-        layers: ["water-features-dot", "water-features-halo"],
-      });
+      const pointFeatures = queryLayers(e.point, ["water-features-dot", "water-features-halo"]);
       if (pointFeatures.length > 0) {
         const p = pointFeatures[0].properties ?? {};
         callbacksRef.current.onSelectItem({
@@ -842,9 +856,7 @@ export const WaterMap: React.FC<WaterMapProps> = ({
         return;
       }
 
-      const envPtFeatures = map.queryRenderedFeatures(e.point, {
-        layers: ["env-sites-federal-pfas", "env-sites-parcels"],
-      });
+      const envPtFeatures = queryLayers(e.point, ["env-sites-federal-pfas", "env-sites-parcels"]);
       if (envPtFeatures.length > 0) {
         const p = envPtFeatures[0].properties ?? {};
         callbacksRef.current.onSelectItem({
@@ -870,9 +882,7 @@ export const WaterMap: React.FC<WaterMapProps> = ({
         return;
       }
 
-      const pfasFeatures = map.queryRenderedFeatures(e.point, {
-        layers: ["pfas-points-dot"],
-      });
+      const pfasFeatures = queryLayers(e.point, ["pfas-points-dot"]);
       if (pfasFeatures.length > 0) {
         const p = pfasFeatures[0].properties ?? {};
         callbacksRef.current.onSelectItem({
@@ -898,9 +908,7 @@ export const WaterMap: React.FC<WaterMapProps> = ({
         return;
       }
 
-      const aqFeatures = map.queryRenderedFeatures(e.point, {
-        layers: ["aqueducts-core", "aqueducts-glow", "aqueducts-approx"],
-      });
+      const aqFeatures = queryLayers(e.point, ["aqueducts-core", "aqueducts-glow", "aqueducts-approx"]);
       if (aqFeatures.length > 0) {
         const p = aqFeatures[0].properties ?? {};
         callbacksRef.current.onSelectItem({
@@ -919,38 +927,33 @@ export const WaterMap: React.FC<WaterMapProps> = ({
         return;
       }
 
-      const mainFeatures = map.queryRenderedFeatures(e.point, {
-        layers: ["water-mains-feeder", "water-mains-local"],
-      });
+      const mainFeatures = queryLayers(e.point, ["water-mains-feeder", "water-mains-local"]);
       if (mainFeatures.length > 0) {
         const p = mainFeatures[0].properties ?? {};
         const between =
           p.fromStreet && p.toStreet
             ? ` (${p.fromStreet} to ${p.toStreet})`
             : p.fromStreet
-              ? ` (near ${p.fromStreet})`
+              ? ` · ${p.fromStreet}`
               : "";
         callbacksRef.current.onSelectItem({
           kind: "water_main",
           slug: String(p.cnn ?? ""),
           name: `${p.streetName ?? "Water Main"}${between}`,
-          county: "SAN FRANCISCO",
           diameterInches: Number(p.diameterInches ?? 0),
           material: String(p.material ?? ""),
           isFeeder: Boolean(p.isFeeder),
           latestPermit: String(p.latestPermit ?? ""),
           latestDate: String(p.latestDate ?? ""),
           permitCount: Number(p.permitCount ?? 1),
-          description: String(p.purpose ?? "Water main verified via SF Public Works street excavation permit."),
-          dataSource: String(p.dataSource ?? "DataSF Street-Use Permits"),
+          description: String(p.purpose ?? "Potable water main verified via public agency GIS or excavation permit."),
+          dataSource: String(p.dataSource ?? "Public Utility GIS / Permit Record"),
           accuracy: "permit",
         });
         return;
       }
 
-      const envPolyFeatures = map.queryRenderedFeatures(e.point, {
-        layers: ["env-sites-poly-fill"],
-      });
+      const envPolyFeatures = queryLayers(e.point, ["env-sites-poly-fill"]);
       if (envPolyFeatures.length > 0) {
         const p = envPolyFeatures[0].properties ?? {};
         callbacksRef.current.onSelectItem({
@@ -977,9 +980,7 @@ export const WaterMap: React.FC<WaterMapProps> = ({
       }
 
       // Clicking a service area boundary in overview mode looks up that exact point!
-      const bFeatures = map.queryRenderedFeatures(e.point, {
-        layers: ["service-boundaries-fill"],
-      });
+      const bFeatures = queryLayers(e.point, ["service-boundaries-fill"]);
       if (bFeatures.length > 0 && !dataRef.current.lookup) {
         callbacksRef.current.onMapClickLookup(e.lngLat.lat, e.lngLat.lng);
         return;
@@ -1045,10 +1046,19 @@ export const WaterMap: React.FC<WaterMapProps> = ({
     });
     map.addControl(new maplibregl.NavigationControl({ showCompass: false }), "top-right");
 
-    map.on("style.load", () => {
+    const ensureCustomLayersReady = () => {
       styleLoadedRef.current = true;
       installVectorLayers(map);
       syncDataToMap();
+      refreshMainsRef.current?.();
+    };
+
+    bindMapInteractions(map);
+    map.on("style.load", ensureCustomLayersReady);
+    map.on("idle", () => {
+      if (!map.getSource("service-boundaries")) {
+        ensureCustomLayersReady();
+      }
     });
 
     mapRef.current = map;
@@ -1056,6 +1066,7 @@ export const WaterMap: React.FC<WaterMapProps> = ({
       if (animFrameRef.current) cancelAnimationFrame(animFrameRef.current);
       if (addressMarkerRef.current) addressMarkerRef.current.remove();
       if (userMarkerRef.current) userMarkerRef.current.remove();
+      refreshMainsRef.current = null;
       map.remove();
       mapRef.current = null;
       styleLoadedRef.current = false;
@@ -1063,14 +1074,14 @@ export const WaterMap: React.FC<WaterMapProps> = ({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Switch basemap cleanly
+  // Switch basemap cleanly (diff: false guarantees style.load fires reliably across all vector/raster styles)
   const prevBasemapRef = useRef<BasemapId>(basemap);
   useEffect(() => {
     const map = mapRef.current;
     if (!map || prevBasemapRef.current === basemap) return;
     prevBasemapRef.current = basemap;
     styleLoadedRef.current = false;
-    map.setStyle(buildBasemapStyle(basemap));
+    map.setStyle(buildBasemapStyle(basemap), { diff: false });
   }, [basemap]);
 
   // Sync GeoJSON data & visibility whenever overview / lookup / layers / userLocation change
