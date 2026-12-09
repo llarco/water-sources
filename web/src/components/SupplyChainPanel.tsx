@@ -10,14 +10,18 @@ import {
   ExternalLink,
   Factory,
   FileText,
+  FlaskConical,
+  Info,
   Layers,
   MapPin,
   ShieldCheck,
   Waves,
 } from "lucide-react";
 import type {
+  EnvironmentalContext,
   FacilityDetail,
   LookupResponse,
+  NearbyEnvironmentalSite,
   SelectedMapItem,
   WaterSystemDetail,
 } from "../types/water";
@@ -376,6 +380,221 @@ const SystemCard: React.FC<{
   );
 };
 
+const EnvironmentalContextCard: React.FC<{
+  env: EnvironmentalContext;
+  onFlyTo: (lat: number, lon: number, zoom?: number) => void;
+  onSelectItem: (item: SelectedMapItem) => void;
+}> = ({ env, onFlyTo, onSelectItem }) => {
+  const [expanded, setExpanded] = useState(env.nearbySites.some((s) => s.containsPoint || s.distanceMiles <= 1.5) || env.pfasDetections.length > 0);
+  const [showAllSites, setShowAllSites] = useState(false);
+
+  const activeCount = env.nearbySites.filter((s) => s.isActive).length;
+  const displayedSites = showAllSites ? env.nearbySites : env.nearbySites.slice(0, 5);
+
+  const openSite = (site: NearbyEnvironmentalSite) => {
+    if (site.lat && site.lon) {
+      onFlyTo(site.lat, site.lon, 13.5);
+    }
+    onSelectItem({
+      kind: "environmental_site",
+      slug: site.siteKey,
+      name: site.name,
+      agency: site.agency,
+      county: site.county,
+      status: site.status,
+      isActive: site.isActive,
+      externalId: site.externalId,
+      category: site.category,
+      affectedMedia: site.affectedMedia,
+      contaminants: site.contaminants,
+      pfasPresence: site.pfasPresence,
+      pfoaMaxPpt: site.pfoaMaxPpt,
+      pfosMaxPpt: site.pfosMaxPpt,
+      lat: site.lat,
+      lon: site.lon,
+      description: site.description,
+      sourceUrl: site.reportUrl,
+    });
+  };
+
+  return (
+    <div className="rounded-2xl border border-rose-500/25 bg-slate-900/85 p-3">
+      <button
+        type="button"
+        onClick={() => setExpanded((v) => !v)}
+        className="flex w-full items-center justify-between gap-2 text-left"
+      >
+        <div className="flex items-center gap-2">
+          <AlertTriangle className="h-4 w-4 shrink-0 text-rose-400" />
+          <div>
+            <div className="text-[11px] font-bold uppercase tracking-wider text-rose-200">
+              EPA, Military Cleanup &amp; PFAS
+            </div>
+            <div className="text-[10px] text-slate-400">
+              {env.nearbySites.length > 0
+                ? `${env.nearbySites.length} site${env.nearbySites.length > 1 ? "s" : ""} within 3.5 mi (${activeCount} active)`
+                : "No EPA/Military cleanup sites within 3.5 mi"}
+              {env.pfasDetections.length > 0
+                ? ` · ${env.pfasDetections.length} UCMR PFAS detection${env.pfasDetections.length > 1 ? "s" : ""}`
+                : " · 0 UCMR PFAS detections"}
+            </div>
+          </div>
+        </div>
+        {expanded ? (
+          <ChevronDown className="h-4 w-4 shrink-0 text-slate-400" />
+        ) : (
+          <ChevronRight className="h-4 w-4 shrink-0 text-slate-400" />
+        )}
+      </button>
+
+      {expanded && (
+        <div className="mt-2.5 space-y-2.5 border-t border-slate-800/90 pt-2.5">
+          {/* Drinking water isolation / source explanation */}
+          {env.waterIsolationNote && (
+            <div className="flex items-start gap-2 rounded-xl border border-sky-500/25 bg-sky-500/10 p-2.5 text-[11px] leading-relaxed text-sky-100">
+              <Info className="mt-0.5 h-3.5 w-3.5 shrink-0 text-sky-400" />
+              <span>{env.waterIsolationNote}</span>
+            </div>
+          )}
+
+          {/* EPA UCMR Drinking Water PFAS Results */}
+          <div className="rounded-xl border border-slate-800 bg-slate-950/60 p-2.5">
+            <div className="flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-wider text-fuchsia-300">
+              <FlaskConical className="h-3.5 w-3.5" />
+              <span>EPA UCMR Drinking Water PFAS Testing</span>
+            </div>
+            {env.pfasDetections.length === 0 ? (
+              <div className="mt-1.5 flex items-center gap-1.5 text-[11px] text-emerald-300">
+                <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
+                <span>No EPA UCMR 5 PFAS detections reported at or above MRL for systems in this supply chain.</span>
+              </div>
+            ) : (
+              <div className="mt-1.5 space-y-1.5">
+                {env.pfasDetections.slice(0, 8).map((pd) => (
+                  <div
+                    key={`${pd.pwsid}-${pd.contaminant}`}
+                    className="flex items-center justify-between gap-2 rounded-lg bg-slate-900/90 px-2 py-1.5 text-[11px]"
+                  >
+                    <div className="min-w-0">
+                      <div className="font-semibold text-white">
+                        {pd.contaminant}{" "}
+                        <span className="font-normal text-slate-400">({pd.pwsName})</span>
+                      </div>
+                      <div className="truncate text-[10px] text-slate-400">
+                        {pd.samplePoint || pd.waterType || pd.ucmrCycle}
+                        {pd.latestDate ? ` · ${pd.latestDate}` : ""}
+                      </div>
+                    </div>
+                    <span
+                      className={`shrink-0 rounded-md px-1.5 py-0.5 font-mono text-[10px] font-semibold ${
+                        pd.aboveHbsl
+                          ? "bg-rose-500/20 text-rose-200 border border-rose-500/35"
+                          : "bg-fuchsia-500/15 text-fuchsia-200 border border-fuchsia-500/30"
+                      }`}
+                    >
+                      {pd.maxResultNgL !== undefined ? `${pd.maxResultNgL} ng/L` : "Detected"}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
+          {/* Nearby EPA Superfund, Navy BRAC, DTSC EnviroStor, USACE FUDS sites */}
+          {env.nearbySites.length > 0 && (
+            <div className="space-y-1.5">
+              <div className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+                Nearby EPA Superfund, Military &amp; DTSC Sites (within 3.5 mi)
+              </div>
+              {displayedSites.map((site) => (
+                <div
+                  key={site.siteKey}
+                  className="rounded-xl border border-slate-800 bg-slate-950/60 p-2.5 text-[11px]"
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <button
+                      type="button"
+                      onClick={() => openSite(site)}
+                      className="min-w-0 flex-1 text-left hover:text-sky-300"
+                    >
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="font-semibold text-white">{site.name}</span>
+                        <span
+                          className={`rounded-full px-1.5 py-0.5 text-[9px] font-semibold ${
+                            site.isActive
+                              ? "bg-rose-500/20 text-rose-200"
+                              : "bg-slate-800 text-slate-400"
+                          }`}
+                        >
+                          {site.isActive ? "Active" : "Certified / Closed"}
+                        </span>
+                      </div>
+                      <div className="mt-0.5 text-[10px] text-slate-400">
+                        {site.agency} ·{" "}
+                        {site.containsPoint ? (
+                          <span className="font-semibold text-rose-300">Within site boundary</span>
+                        ) : (
+                          <span>{site.distanceMiles.toFixed(2)} mi away</span>
+                        )}
+                      </div>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => openSite(site)}
+                      className="shrink-0 rounded-md border border-slate-700 bg-slate-800 px-1.5 py-0.5 text-[10px] text-slate-200 hover:border-sky-400/50 hover:text-white"
+                    >
+                      Locate
+                    </button>
+                  </div>
+                  {(site.affectedMedia || site.pfoaMaxPpt || site.pfosMaxPpt) && (
+                    <div className="mt-1.5 flex flex-wrap gap-1 text-[10px]">
+                      {site.affectedMedia && (
+                        <span className="rounded bg-slate-900 px-1.5 py-0.5 text-slate-300">
+                          {site.affectedMedia}
+                        </span>
+                      )}
+                      {site.pfoaMaxPpt ? (
+                        <span className="rounded bg-fuchsia-500/15 px-1.5 py-0.5 font-mono text-fuchsia-200">
+                          GW PFOA {site.pfoaMaxPpt.toLocaleString()} ppt
+                        </span>
+                      ) : null}
+                      {site.pfosMaxPpt ? (
+                        <span className="rounded bg-fuchsia-500/15 px-1.5 py-0.5 font-mono text-fuchsia-200">
+                          GW PFOS {site.pfosMaxPpt.toLocaleString()} ppt
+                        </span>
+                      ) : null}
+                    </div>
+                  )}
+                  {site.reportUrl && (
+                    <a
+                      href={site.reportUrl}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="mt-1.5 inline-flex items-center gap-1 text-[10px] font-medium text-sky-400 hover:text-sky-300"
+                    >
+                      Official {site.source === "epa_superfund" ? "EPA Superfund" : site.source === "dtsc_envirostor" ? "DTSC EnviroStor" : site.source === "epa_pfas_federal" ? "Navy / EPA PFAS" : "USACE FUDS"} Report
+                      <ExternalLink className="h-2.5 w-2.5" />
+                    </a>
+                  )}
+                </div>
+              ))}
+              {env.nearbySites.length > 5 && (
+                <button
+                  type="button"
+                  onClick={() => setShowAllSites((v) => !v)}
+                  className="w-full rounded-lg border border-slate-800 bg-slate-900/70 py-1.5 text-[11px] font-medium text-slate-300 hover:bg-slate-800"
+                >
+                  {showAllSites ? "Show fewer sites" : `Show all ${env.nearbySites.length} nearby sites`}
+                </button>
+              )}
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+};
+
 export const SupplyChainPanel: React.FC<SupplyChainPanelProps> = ({
   lookup,
   onSelectPWSID,
@@ -526,6 +745,15 @@ export const SupplyChainPanel: React.FC<SupplyChainPanelProps> = ({
             })}
           </div>
         </div>
+      )}
+
+      {/* EPA Superfund, Military Cleanup & PFAS Context */}
+      {lookup.environmentalContext && (
+        <EnvironmentalContextCard
+          env={lookup.environmentalContext}
+          onFlyTo={onFlyTo}
+          onSelectItem={onSelectItem}
+        />
       )}
 
       {/* Water Supply Chain Cards */}

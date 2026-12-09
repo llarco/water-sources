@@ -16,6 +16,8 @@ const LAYER_ITEMS: { key: keyof LayerVisibility; label: string; color: string }[
   { key: "treatmentPlants", label: "Treatment & UV Plants", color: "bg-amber-400" },
   { key: "intakesAndCreeks", label: "Creeks & Intakes", color: "bg-emerald-400" },
   { key: "intertiesAndGroundwater", label: "Interties & Wells", color: "bg-cyan-400" },
+  { key: "environmentalSites", label: "EPA Superfund & Military Sites", color: "bg-rose-400" },
+  { key: "pfasLayer", label: "PFAS Detections & GAMA Wells", color: "bg-fuchsia-400" },
   { key: "serviceBoundaries", label: "Service Boundaries (SABL)", color: "bg-emerald-500/70" },
   { key: "backgroundCanals", label: "Other Bay Area Canals", color: "bg-slate-400" },
 ];
@@ -122,7 +124,7 @@ export const LayerControls: React.FC<LayerControlsProps> = ({
               <span>Dashed = Underground / Approximate</span>
             </div>
             <div className="pt-0.5 text-slate-500">
-              Zoom into SF, Oakland, East Palo Alto, or San Jose to reveal street water mains.
+              Zoom in to reveal street water mains, DTSC military parcels &amp; PFAS wells.
             </div>
           </div>
         </div>

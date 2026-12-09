@@ -326,6 +326,53 @@ var schemaStatements = []string{
 
 	`CREATE INDEX IF NOT EXISTS idx_water_features_geom ON water_features USING GIST (geom)`,
 
+	`CREATE TABLE IF NOT EXISTS environmental_sites (
+		site_key TEXT PRIMARY KEY,
+		source TEXT NOT NULL,
+		category TEXT NOT NULL,
+		external_id TEXT DEFAULT '',
+		name TEXT NOT NULL,
+		agency TEXT DEFAULT '',
+		county TEXT DEFAULT '',
+		city TEXT DEFAULT '',
+		status TEXT DEFAULT '',
+		is_active BOOLEAN DEFAULT TRUE,
+		is_federal BOOLEAN DEFAULT FALSE,
+		affected_media TEXT DEFAULT '',
+		contaminants TEXT DEFAULT '',
+		pfas_presence TEXT DEFAULT '',
+		pfoa_max_ppt DOUBLE PRECISION,
+		pfos_max_ppt DOUBLE PRECISION,
+		report_url TEXT DEFAULT '',
+		description TEXT DEFAULT '',
+		geom geometry(Geometry, 4326) NOT NULL,
+		centroid geometry(Point, 4326) NOT NULL
+	)`,
+
+	`CREATE INDEX IF NOT EXISTS idx_env_sites_geom ON environmental_sites USING GIST (geom)`,
+	`CREATE INDEX IF NOT EXISTS idx_env_sites_centroid ON environmental_sites USING GIST (centroid)`,
+	`CREATE INDEX IF NOT EXISTS idx_env_sites_category ON environmental_sites (category)`,
+
+	`CREATE TABLE IF NOT EXISTS pfas_detections (
+		detection_key TEXT PRIMARY KEY,
+		source TEXT NOT NULL,
+		pwsid TEXT DEFAULT '',
+		pws_name TEXT DEFAULT '',
+		facility_name TEXT DEFAULT '',
+		sample_point_name TEXT DEFAULT '',
+		water_type TEXT DEFAULT '',
+		contaminant TEXT DEFAULT '',
+		result_ng_l DOUBLE PRECISION,
+		mrl_ng_l DOUBLE PRECISION,
+		above_hbsl BOOLEAN DEFAULT FALSE,
+		collection_date TEXT DEFAULT '',
+		ucmr_cycle TEXT DEFAULT '',
+		geom geometry(Point, 4326)
+	)`,
+
+	`CREATE INDEX IF NOT EXISTS idx_pfas_pwsid ON pfas_detections (pwsid)`,
+	`CREATE INDEX IF NOT EXISTS idx_pfas_geom ON pfas_detections USING GIST (geom)`,
+
 	`CREATE TABLE IF NOT EXISTS ingest_runs (
 		id BIGSERIAL PRIMARY KEY,
 		started_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),

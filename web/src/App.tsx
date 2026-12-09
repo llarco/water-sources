@@ -63,6 +63,8 @@ export const App: React.FC = () => {
     treatmentPlants: true,
     intakesAndCreeks: true,
     intertiesAndGroundwater: true,
+    environmentalSites: true,
+    pfasLayer: true,
   });
   const [flyToTarget, setFlyToTarget] = useState<{
     lat: number;
@@ -461,6 +463,7 @@ export const App: React.FC = () => {
                     <li>• California SWRCB System Area Boundary Layer (SABL)</li>
                     <li>• SWRCB Drinking Water Watch & EPA SDWIS Facilities/Treatments</li>
                     <li>• SWRCB Electronic Annual Reports (EAR) & SAFER Risk Status</li>
+                    <li>• EPA Superfund NPL, USACE FUDS, DTSC EnviroStor &amp; EPA UCMR/GAMA PFAS</li>
                     <li>• Public CCRs (Presidio, SFPUC, EBMUD, Valley Water, Marin, CCWD)</li>
                   </ul>
                 </div>

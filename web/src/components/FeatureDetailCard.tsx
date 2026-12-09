@@ -1,5 +1,5 @@
 import React from "react";
-import { ExternalLink, MapPin, Waves, X } from "lucide-react";
+import { AlertTriangle, ExternalLink, FlaskConical, MapPin, Waves, X } from "lucide-react";
 import type { SelectedMapItem } from "../types/water";
 
 interface FeatureDetailCardProps {
@@ -22,15 +22,40 @@ export const FeatureDetailCard: React.FC<FeatureDetailCardProps> = ({
         ? item.isFeeder
           ? "Feeder Water Main (Permit-Verified)"
           : "Street Water Main (Permit-Verified)"
-        : (item.featureType ?? "Water Feature").replace(/_/g, " ");
+        : item.kind === "environmental_site"
+          ? item.category === "superfund"
+            ? "EPA Superfund NPL Site"
+            : item.category === "fuds"
+              ? "USACE Formerly Used Defense Site"
+              : item.category === "federal_pfas"
+                ? "DoD / Federal PFAS Site (EPA)"
+                : "DTSC Military / Environmental Cleanup"
+          : item.kind === "pfas_point"
+            ? item.maxResultNgL !== undefined
+              ? "EPA UCMR Drinking Water PFAS"
+              : "SWRCB GAMA PFAS Study Well"
+            : (item.featureType ?? "Water Feature").replace(/_/g, " ");
+
+  const headerAccent =
+    item.kind === "environmental_site"
+      ? item.isActive
+        ? "text-rose-400"
+        : "text-slate-400"
+      : item.kind === "pfas_point"
+        ? "text-fuchsia-400"
+        : "text-sky-400";
 
   return (
     <div className="w-full max-w-md rounded-2xl border border-slate-700/80 bg-slate-950/92 p-4 shadow-2xl backdrop-blur-xl">
       <div className="flex items-start justify-between gap-2">
         <div>
-          <div className="flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-wider text-sky-400">
+          <div className={`flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-wider ${headerAccent}`}>
             {item.kind === "aqueduct" ? (
               <Waves className="h-3.5 w-3.5" />
+            ) : item.kind === "environmental_site" ? (
+              <AlertTriangle className="h-3.5 w-3.5" />
+            ) : item.kind === "pfas_point" ? (
+              <FlaskConical className="h-3.5 w-3.5" />
             ) : (
               <MapPin className="h-3.5 w-3.5" />
             )}
@@ -38,6 +63,9 @@ export const FeatureDetailCard: React.FC<FeatureDetailCardProps> = ({
             {item.county && <span className="text-slate-400">· {item.county} County</span>}
           </div>
           <h4 className="mt-1 text-sm font-bold text-white">{item.name}</h4>
+          {item.agency && (
+            <div className="text-xs text-slate-400">{item.agency}</div>
+          )}
           {item.watershed && (
             <div className="text-xs text-slate-400">Watershed: {item.watershed}</div>
           )}
@@ -57,6 +85,48 @@ export const FeatureDetailCard: React.FC<FeatureDetailCardProps> = ({
 
       {/* Stats row */}
       <div className="mt-3 flex flex-wrap gap-2">
+        {item.status ? (
+          <span
+            className={`rounded-lg border px-2.5 py-1 text-[11px] font-semibold ${
+              item.isActive
+                ? "border-rose-500/35 bg-rose-500/15 text-rose-200"
+                : "border-slate-700 bg-slate-900 text-slate-300"
+            }`}
+          >
+            {item.status}
+          </span>
+        ) : null}
+        {item.externalId ? (
+          <span className="rounded-lg bg-slate-900 px-2.5 py-1 font-mono text-[11px] text-slate-300">
+            ID: {item.externalId}
+          </span>
+        ) : null}
+        {item.pfoaMaxPpt && item.pfoaMaxPpt > 0 ? (
+          <span className="rounded-lg border border-fuchsia-500/35 bg-fuchsia-500/15 px-2.5 py-1 text-[11px] font-semibold text-fuchsia-200">
+            GW PFOA: {item.pfoaMaxPpt.toLocaleString()} ppt
+          </span>
+        ) : null}
+        {item.pfosMaxPpt && item.pfosMaxPpt > 0 ? (
+          <span className="rounded-lg border border-fuchsia-500/35 bg-fuchsia-500/15 px-2.5 py-1 text-[11px] font-semibold text-fuchsia-200">
+            GW PFOS: {item.pfosMaxPpt.toLocaleString()} ppt
+          </span>
+        ) : null}
+        {item.maxResultNgL !== undefined && item.maxResultNgL > 0 ? (
+          <span
+            className={`rounded-lg border px-2.5 py-1 text-[11px] font-semibold ${
+              item.aboveHbsl
+                ? "border-rose-500/40 bg-rose-500/15 text-rose-200"
+                : "border-fuchsia-500/35 bg-fuchsia-500/15 text-fuchsia-200"
+            }`}
+          >
+            Max Detected: {item.maxResultNgL} ng/L (ppt)
+          </span>
+        ) : null}
+        {item.waterType ? (
+          <span className="rounded-lg bg-slate-900 px-2.5 py-1 text-[11px] text-slate-300">
+            {item.waterType}
+          </span>
+        ) : null}
         {item.diameterInches && item.diameterInches > 0 ? (
           <span className="rounded-lg bg-cyan-500/15 border border-cyan-500/30 px-2.5 py-1 text-[11px] font-semibold text-cyan-200">
             {item.diameterInches}&quot; Pipe
@@ -107,6 +177,27 @@ export const FeatureDetailCard: React.FC<FeatureDetailCardProps> = ({
           <div className="mt-0.5">
             <span className="text-slate-500">To:</span> {item.destinationName}
           </div>
+        </div>
+      )}
+
+      {item.affectedMedia && (
+        <div className="mt-2.5 rounded-xl bg-slate-900/80 p-2 text-[11px] text-slate-300">
+          <span className="font-semibold text-slate-400">Affected Media: </span>
+          <span>{item.affectedMedia}</span>
+        </div>
+      )}
+
+      {item.contaminants && (
+        <div className="mt-2 rounded-xl border border-amber-500/20 bg-amber-500/5 p-2 text-[11px] text-amber-100/90">
+          <span className="font-semibold text-amber-300">Contaminants / PFAS: </span>
+          <span>{item.contaminants}</span>
+        </div>
+      )}
+
+      {item.samplePoint && (
+        <div className="mt-2 text-[11px] text-slate-400">
+          Sample Point: <span className="text-slate-200">{item.samplePoint}</span>
+          {item.latestDate ? ` (${item.latestDate})` : ""}
         </div>
       )}
 

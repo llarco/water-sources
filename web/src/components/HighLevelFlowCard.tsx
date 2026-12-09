@@ -66,6 +66,9 @@ export const HighLevelFlowCard: React.FC<HighLevelFlowCardProps> = ({
     ? String(treatmentFeatures[0].properties?.name ?? "").split(" (")[0]
     : null;
 
+  const envSitesCount = lookup.environmentalContext?.nearbySites.length ?? 0;
+  const pfasCount = lookup.environmentalContext?.pfasDetections.length ?? 0;
+
   return (
     <div className="space-y-2.5">
       {/* Top Row: Primary Utility + Actions */}
@@ -219,8 +222,9 @@ export const HighLevelFlowCard: React.FC<HighLevelFlowCardProps> = ({
       >
         <ChevronUp className="h-4 w-4 text-sky-400" />
         <span>
-          Expand Full Details ({lookup.systems.length} system{lookup.systems.length > 1 ? "s" : ""},{" "}
-          {treatmentFeatures.length} plants, reports)
+          Expand Full Details ({lookup.systems.length} system{lookup.systems.length > 1 ? "s" : ""}
+          {envSitesCount > 0 ? `, ${envSitesCount} EPA/Military` : `, ${treatmentFeatures.length} plants`}
+          {pfasCount > 0 ? `, ${pfasCount} PFAS` : ""})
         </span>
       </button>
     </div>

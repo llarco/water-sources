@@ -112,6 +112,8 @@ func (s *Server) getCounts(ctx context.Context) StatusCounts {
 	_ = s.pool.QueryRow(ctx, `SELECT COUNT(*) FROM aqueducts`).Scan(&c.Aqueducts)
 	_ = s.pool.QueryRow(ctx, `SELECT COUNT(*) FROM water_features`).Scan(&c.WaterFeatures)
 	_ = s.pool.QueryRow(ctx, `SELECT COUNT(*) FROM water_mains`).Scan(&c.WaterMains)
+	_ = s.pool.QueryRow(ctx, `SELECT COUNT(*) FROM environmental_sites`).Scan(&c.EnvironmentalSites)
+	_ = s.pool.QueryRow(ctx, `SELECT COUNT(*) FROM pfas_detections`).Scan(&c.PFASDetections)
 	return c
 }
 
@@ -155,10 +157,12 @@ func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleOverview(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	resp := OverviewResponse{
-		Aqueducts:         emptyFeatureCollection(),
-		WaterFeatures:     emptyFeatureCollection(),
-		ServiceBoundaries: emptyFeatureCollection(),
-		Stats:             s.getCounts(ctx),
+		Aqueducts:          emptyFeatureCollection(),
+		WaterFeatures:      emptyFeatureCollection(),
+		ServiceBoundaries:  emptyFeatureCollection(),
+		EnvironmentalSites: s.loadAllEnvironmentalGeoJSON(ctx),
+		PFASPoints:         s.loadAllPFASGeoJSON(ctx),
+		Stats:              s.getCounts(ctx),
 	}
 
 	aRows, err := s.pool.Query(ctx, `
@@ -500,6 +504,19 @@ func (s *Server) handleTriggerIngest(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]any{
 			"status":     "completed",
 			"waterMains": n,
+		})
+		return
+	}
+	if only == "env" || only == "environmental" || only == "pfas" {
+		sites, pfas, err := s.ingestor.RunEnvironmentalOnly(r.Context())
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{
+			"status":             "completed",
+			"environmentalSites": sites,
+			"pfasDetections":     pfas,
 		})
 		return
 	}

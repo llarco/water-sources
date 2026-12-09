@@ -132,38 +132,90 @@ type WaterSystemDetail struct {
 	Violations              []ViolationDetail `json:"violations"`
 }
 
+type NearbyEnvironmentalSite struct {
+	SiteKey       string   `json:"siteKey"`
+	Source        string   `json:"source"`   // epa_superfund | dtsc_envirostor | usace_fuds | epa_pfas_federal
+	Category      string   `json:"category"` // superfund | military_cleanup | fuds | federal_pfas
+	ExternalID    string   `json:"externalId,omitempty"`
+	Name          string   `json:"name"`
+	Agency        string   `json:"agency"`
+	County        string   `json:"county,omitempty"`
+	City          string   `json:"city,omitempty"`
+	Status        string   `json:"status"`
+	IsActive      bool     `json:"isActive"`
+	IsFederal     bool     `json:"isFederal"`
+	AffectedMedia string   `json:"affectedMedia,omitempty"`
+	Contaminants  string   `json:"contaminants,omitempty"`
+	PFASPresence  string   `json:"pfasPresence,omitempty"`
+	PFOAMaxPPT    *float64 `json:"pfoaMaxPpt,omitempty"`
+	PFOSMaxPPT    *float64 `json:"pfosMaxPpt,omitempty"`
+	ReportURL     string   `json:"reportUrl,omitempty"`
+	Description   string   `json:"description,omitempty"`
+	DistanceMiles float64  `json:"distanceMiles"`
+	ContainsPoint bool     `json:"containsPoint"`
+	Lat           float64  `json:"lat"`
+	Lon           float64  `json:"lon"`
+}
+
+type PFASDetectionSummary struct {
+	PWSID        string   `json:"pwsid"`
+	PWSName      string   `json:"pwsName"`
+	Contaminant  string   `json:"contaminant"`
+	MaxResultNgL *float64 `json:"maxResultNgL,omitempty"`
+	MRLNgL       *float64 `json:"mrlNgL,omitempty"`
+	SampleCount  int      `json:"sampleCount"`
+	AboveHBSL    bool     `json:"aboveHbsl"`
+	LatestDate   string   `json:"latestDate,omitempty"`
+	SamplePoint  string   `json:"samplePoint,omitempty"`
+	WaterType    string   `json:"waterType,omitempty"`
+	UCMRCycle    string   `json:"ucmrCycle,omitempty"`
+}
+
+type EnvironmentalContext struct {
+	WaterIsolationNote string                    `json:"waterIsolationNote"`
+	NearbySites        []NearbyEnvironmentalSite `json:"nearbySites"`
+	PFASDetections     []PFASDetectionSummary    `json:"pfasDetections"`
+}
+
 type MapLayers struct {
-	ServiceBoundaries GeoJSONCollection `json:"serviceBoundaries"`
-	Aqueducts         GeoJSONCollection `json:"aqueducts"`
-	WaterFeatures     GeoJSONCollection `json:"waterFeatures"`
-	BackgroundCanals  GeoJSONCollection `json:"backgroundCanals"`
+	ServiceBoundaries  GeoJSONCollection `json:"serviceBoundaries"`
+	Aqueducts          GeoJSONCollection `json:"aqueducts"`
+	WaterFeatures      GeoJSONCollection `json:"waterFeatures"`
+	BackgroundCanals   GeoJSONCollection `json:"backgroundCanals"`
+	EnvironmentalSites GeoJSONCollection `json:"environmentalSites"`
+	PFASPoints         GeoJSONCollection `json:"pfasPoints"`
 }
 
 type LookupResponse struct {
-	Query              QueryLocation       `json:"query"`
-	PrimaryPWSID       string              `json:"primaryPwsid"`
-	OverlappingSystems []BoundaryMatch     `json:"overlappingSystems"`
-	Systems            []WaterSystemDetail `json:"systems"`
-	MapLayers          MapLayers           `json:"mapLayers"`
-	Bounds             *[4]float64         `json:"bounds,omitempty"` // [minLon, minLat, maxLon, maxLat]
+	Query                QueryLocation         `json:"query"`
+	PrimaryPWSID         string                `json:"primaryPwsid"`
+	OverlappingSystems   []BoundaryMatch       `json:"overlappingSystems"`
+	Systems              []WaterSystemDetail   `json:"systems"`
+	EnvironmentalContext *EnvironmentalContext `json:"environmentalContext,omitempty"`
+	MapLayers            MapLayers             `json:"mapLayers"`
+	Bounds               *[4]float64           `json:"bounds,omitempty"` // [minLon, minLat, maxLon, maxLat]
 }
 
 type OverviewResponse struct {
-	Aqueducts         GeoJSONCollection `json:"aqueducts"`
-	WaterFeatures     GeoJSONCollection `json:"waterFeatures"`
-	ServiceBoundaries GeoJSONCollection `json:"serviceBoundaries"`
-	Stats             StatusCounts      `json:"stats"`
+	Aqueducts          GeoJSONCollection `json:"aqueducts"`
+	WaterFeatures      GeoJSONCollection `json:"waterFeatures"`
+	ServiceBoundaries  GeoJSONCollection `json:"serviceBoundaries"`
+	EnvironmentalSites GeoJSONCollection `json:"environmentalSites"`
+	PFASPoints         GeoJSONCollection `json:"pfasPoints"`
+	Stats              StatusCounts      `json:"stats"`
 }
 
 type StatusCounts struct {
-	WaterSystems      int `json:"waterSystems"`
-	ServiceBoundaries int `json:"serviceBoundaries"`
-	Facilities        int `json:"facilities"`
-	Treatments        int `json:"treatments"`
-	WholesaleLinks    int `json:"wholesaleLinks"`
-	Aqueducts         int `json:"aqueducts"`
-	WaterFeatures     int `json:"waterFeatures"`
-	WaterMains        int `json:"waterMains"`
+	WaterSystems       int `json:"waterSystems"`
+	ServiceBoundaries  int `json:"serviceBoundaries"`
+	Facilities         int `json:"facilities"`
+	Treatments         int `json:"treatments"`
+	WholesaleLinks     int `json:"wholesaleLinks"`
+	Aqueducts          int `json:"aqueducts"`
+	WaterFeatures      int `json:"waterFeatures"`
+	WaterMains         int `json:"waterMains"`
+	EnvironmentalSites int `json:"environmentalSites"`
+	PFASDetections     int `json:"pfasDetections"`
 }
 
 type IngestRunSummary struct {

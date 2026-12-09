@@ -208,10 +208,12 @@ func (s *Server) buildLookupResponse(ctx context.Context, q QueryLocation, prima
 
 	// 3. Assemble GeoJSON map layers & compute bounding box.
 	layers := MapLayers{
-		ServiceBoundaries: emptyFeatureCollection(),
-		Aqueducts:         emptyFeatureCollection(),
-		WaterFeatures:     emptyFeatureCollection(),
-		BackgroundCanals:  emptyFeatureCollection(),
+		ServiceBoundaries:  emptyFeatureCollection(),
+		Aqueducts:          emptyFeatureCollection(),
+		WaterFeatures:      emptyFeatureCollection(),
+		BackgroundCanals:   emptyFeatureCollection(),
+		EnvironmentalSites: emptyFeatureCollection(),
+		PFASPoints:         emptyFeatureCollection(),
 	}
 
 	bbox := newBBox()
@@ -356,17 +358,22 @@ func (s *Server) buildLookupResponse(ctx context.Context, q QueryLocation, prima
 		fRows.Close()
 	}
 
+	// 4. Nearby EPA Superfund, DoD/Military cleanup sites & EPA UCMR PFAS drinking-water detections
+	envCtx, envGeo := s.loadEnvironmentalContext(ctx, q.Lat, q.Lon, orderedPWSIDs, systems)
+	layers.EnvironmentalSites = envGeo
+
 	if overlapping == nil {
 		overlapping = []BoundaryMatch{}
 	}
 
 	return &LookupResponse{
-		Query:              q,
-		PrimaryPWSID:       primaryPWSID,
-		OverlappingSystems: overlapping,
-		Systems:            systems,
-		MapLayers:          layers,
-		Bounds:             bbox.bounds(),
+		Query:                q,
+		PrimaryPWSID:         primaryPWSID,
+		OverlappingSystems:   overlapping,
+		Systems:              systems,
+		EnvironmentalContext: envCtx,
+		MapLayers:            layers,
+		Bounds:               bbox.bounds(),
 	}, nil
 }
 

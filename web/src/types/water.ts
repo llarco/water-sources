@@ -122,11 +122,58 @@ export interface WaterSystemDetail {
   violations: ViolationDetail[];
 }
 
+export interface NearbyEnvironmentalSite {
+  siteKey: string;
+  source: "epa_superfund" | "dtsc_envirostor" | "usace_fuds" | "epa_pfas_federal" | string;
+  category: "superfund" | "military_cleanup" | "fuds" | "federal_pfas" | string;
+  externalId?: string;
+  name: string;
+  agency: string;
+  county?: string;
+  city?: string;
+  status: string;
+  isActive: boolean;
+  isFederal: boolean;
+  affectedMedia?: string;
+  contaminants?: string;
+  pfasPresence?: string;
+  pfoaMaxPpt?: number;
+  pfosMaxPpt?: number;
+  reportUrl?: string;
+  description?: string;
+  distanceMiles: number;
+  containsPoint: boolean;
+  lat: number;
+  lon: number;
+}
+
+export interface PFASDetectionSummary {
+  pwsid: string;
+  pwsName: string;
+  contaminant: string;
+  maxResultNgL?: number;
+  mrlNgL?: number;
+  sampleCount: number;
+  aboveHbsl: boolean;
+  latestDate?: string;
+  samplePoint?: string;
+  waterType?: string;
+  ucmrCycle?: string;
+}
+
+export interface EnvironmentalContext {
+  waterIsolationNote: string;
+  nearbySites: NearbyEnvironmentalSite[];
+  pfasDetections: PFASDetectionSummary[];
+}
+
 export interface MapLayers {
   serviceBoundaries: GeoJSONCollection;
   aqueducts: GeoJSONCollection;
   waterFeatures: GeoJSONCollection;
   backgroundCanals: GeoJSONCollection;
+  environmentalSites?: GeoJSONCollection;
+  pfasPoints?: GeoJSONCollection;
 }
 
 export interface LookupResponse {
@@ -134,6 +181,7 @@ export interface LookupResponse {
   primaryPwsid: string;
   overlappingSystems: BoundaryMatch[];
   systems: WaterSystemDetail[];
+  environmentalContext?: EnvironmentalContext;
   mapLayers: MapLayers;
   bounds?: [number, number, number, number];
 }
@@ -147,6 +195,8 @@ export interface StatusCounts {
   aqueducts: number;
   waterFeatures: number;
   waterMains?: number;
+  environmentalSites?: number;
+  pfasDetections?: number;
 }
 
 export interface IngestRunSummary {
@@ -174,6 +224,8 @@ export interface OverviewResponse {
   aqueducts: GeoJSONCollection;
   waterFeatures: GeoJSONCollection;
   serviceBoundaries: GeoJSONCollection;
+  environmentalSites?: GeoJSONCollection;
+  pfasPoints?: GeoJSONCollection;
   stats: StatusCounts;
 }
 
@@ -183,7 +235,7 @@ export interface SuggestResponse {
 }
 
 export interface SelectedMapItem {
-  kind: "water_feature" | "aqueduct" | "water_main";
+  kind: "water_feature" | "aqueduct" | "water_main" | "environmental_site" | "pfas_point";
   slug: string;
   name: string;
   featureType?: string;
@@ -211,6 +263,21 @@ export interface SelectedMapItem {
   sdwisFacilities?: string[];
   treatments?: string[];
   systemPwsids?: string[];
+  // Environmental / Military / PFAS fields
+  agency?: string;
+  status?: string;
+  isActive?: boolean;
+  externalId?: string;
+  category?: string;
+  affectedMedia?: string;
+  contaminants?: string;
+  pfasPresence?: string;
+  pfoaMaxPpt?: number;
+  pfosMaxPpt?: number;
+  maxResultNgL?: number;
+  samplePoint?: string;
+  waterType?: string;
+  aboveHbsl?: boolean;
 }
 
 export type BasemapId = "dark" | "vector" | "terrain" | "satellite";
@@ -224,4 +291,6 @@ export interface LayerVisibility {
   treatmentPlants: boolean;
   intakesAndCreeks: boolean;
   intertiesAndGroundwater: boolean;
+  environmentalSites: boolean;
+  pfasLayer: boolean;
 }

@@ -202,6 +202,14 @@ func (r *Runner) Run(ctx context.Context, opts Options) error {
 		log.Printf("[ingest] loaded %d Bay Area agency water mains (SJW, EBMUD, East Palo Alto)", agencyMains)
 	}
 
+	// 10. Ingest EPA Superfund NPL, DTSC EnviroStor military cleanup, USACE FUDS, DoD PFAS & UCMR/GAMA PFAS
+	r.setStage("fetching EPA Superfund, DoD/Military cleanup sites & PFAS detections")
+	if envSites, pfasRows, err := r.IngestEnvironmentalAndPFAS(ctx); err != nil {
+		log.Printf("[ingest] WARN: environmental/PFAS ingest partial error: %v", err)
+	} else {
+		log.Printf("[ingest] loaded %d EPA/military environmental sites and %d PFAS detections/wells", envSites, pfasRows)
+	}
+
 	// Final counts from DB
 	var dbSystems, dbBoundaries, dbFacilities, dbAqueducts int
 	_ = r.pool.QueryRow(ctx, `SELECT COUNT(*) FROM water_systems`).Scan(&dbSystems)
@@ -245,6 +253,12 @@ func (r *Runner) RunMainsOnly(ctx context.Context) (int, error) {
 		return 0, fmt.Errorf("sf: %v; bay_area: %w", err1, err2)
 	}
 	return sfCount + agCount, nil
+}
+
+// RunEnvironmentalOnly ingests EPA Superfund NPL, DTSC EnviroStor military cleanup sites,
+// USACE FUDS polygons, EPA Federal/Military PFAS sites, and EPA UCMR + SWRCB GAMA PFAS detections.
+func (r *Runner) RunEnvironmentalOnly(ctx context.Context) (int, int, error) {
+	return r.IngestEnvironmentalAndPFAS(ctx)
 }
 
 func (r *Runner) seedCatalog(ctx context.Context) (int, int, error) {

@@ -208,6 +208,28 @@ export const WaterMap: React.FC<WaterMapProps> = ({
       setSrc("water-mains", EMPTY_FC);
     }
 
+    // Environmental / Military Cleanup Sites (EPA Superfund NPL, USACE FUDS, DTSC EnviroStor, EPA DoD PFAS)
+    const envRaw = vis.environmentalSites
+      ? (ov?.environmentalSites?.features?.length
+          ? ov.environmentalSites
+          : lk?.mapLayers.environmentalSites ?? EMPTY_FC)
+      : EMPTY_FC;
+    const envPolys: GeoJSONCollection = {
+      type: "FeatureCollection",
+      features: envRaw.features.filter(
+        (f) => f.geometry?.type === "Polygon" || f.geometry?.type === "MultiPolygon",
+      ),
+    };
+    const envPts: GeoJSONCollection = {
+      type: "FeatureCollection",
+      features: envRaw.features.filter((f) => f.geometry?.type === "Point"),
+    };
+    setSrc("env-sites-polygons", envPolys);
+    setSrc("env-sites-points", envPts);
+
+    const pfasFC = vis.pfasLayer ? (ov?.pfasPoints ?? EMPTY_FC) : EMPTY_FC;
+    setSrc("pfas-points", pfasFC);
+
     // User GPS blue dot (when location detected and not duplicating the lookup pin)
     if (userMarkerRef.current) {
       userMarkerRef.current.remove();
@@ -299,6 +321,138 @@ export const WaterMap: React.FC<WaterMapProps> = ({
           0.95,
           0.45,
         ],
+      },
+    });
+
+    // 1b. EPA Superfund NPL & USACE FUDS Polygon Footprints
+    map.addSource("env-sites-polygons", { type: "geojson", data: EMPTY_FC as unknown as GeoJSON.GeoJSON });
+    map.addLayer({
+      id: "env-sites-poly-fill",
+      type: "fill",
+      source: "env-sites-polygons",
+      paint: {
+        "fill-color": [
+          "case",
+          ["==", ["get", "isActive"], false],
+          "#94a3b8",
+          ["==", ["get", "category"], "superfund"],
+          "#f43f5e",
+          "#f97316",
+        ],
+        "fill-opacity": [
+          "case",
+          ["==", ["get", "isActive"], false],
+          0.1,
+          0.22,
+        ],
+      },
+    });
+    map.addLayer({
+      id: "env-sites-poly-line",
+      type: "line",
+      source: "env-sites-polygons",
+      paint: {
+        "line-color": [
+          "case",
+          ["==", ["get", "isActive"], false],
+          "#94a3b8",
+          ["==", ["get", "category"], "superfund"],
+          "#fb7185",
+          "#fb923c",
+        ],
+        "line-width": 1.8,
+        "line-dasharray": [3, 2],
+        "line-opacity": [
+          "case",
+          ["==", ["get", "isActive"], false],
+          0.55,
+          0.9,
+        ],
+      },
+    });
+    map.addLayer({
+      id: "env-sites-poly-label",
+      type: "symbol",
+      source: "env-sites-polygons",
+      minzoom: 10.2,
+      layout: {
+        "text-field": ["get", "name"],
+        "text-font": ["Noto Sans Bold"],
+        "text-size": 10,
+        "text-max-width": 12,
+        "text-allow-overlap": false,
+      },
+      paint: {
+        "text-color": "#fda4af",
+        "text-halo-color": "rgba(9, 13, 22, 0.92)",
+        "text-halo-width": 1.4,
+      },
+    });
+
+    // 1c. DTSC EnviroStor Military Cleanup Parcels & EPA DoD PFAS Installations (Points)
+    map.addSource("env-sites-points", { type: "geojson", data: EMPTY_FC as unknown as GeoJSON.GeoJSON });
+    map.addLayer({
+      id: "env-sites-federal-pfas",
+      type: "circle",
+      source: "env-sites-points",
+      filter: ["==", ["get", "category"], "federal_pfas"],
+      minzoom: 7.2,
+      paint: {
+        "circle-radius": ["interpolate", ["linear"], ["zoom"], 7.5, 4.5, 12, 7.5],
+        "circle-color": "#f97316",
+        "circle-stroke-color": "#090d16",
+        "circle-stroke-width": 1.8,
+        "circle-opacity": 0.92,
+      },
+    });
+    map.addLayer({
+      id: "env-sites-parcels",
+      type: "circle",
+      source: "env-sites-points",
+      filter: ["!=", ["get", "category"], "federal_pfas"],
+      minzoom: 9.8,
+      paint: {
+        "circle-radius": ["interpolate", ["linear"], ["zoom"], 10, 3.8, 14, 6.2],
+        "circle-color": [
+          "case",
+          ["==", ["get", "isActive"], true],
+          "#fb7185",
+          "#94a3b8",
+        ],
+        "circle-stroke-color": "#090d16",
+        "circle-stroke-width": 1.5,
+        "circle-opacity": [
+          "case",
+          ["==", ["get", "isActive"], true],
+          0.9,
+          0.6,
+        ],
+      },
+    });
+
+    // 1d. EPA UCMR Drinking Water PFAS Detections & SWRCB GAMA PFAS Study Wells
+    map.addSource("pfas-points", { type: "geojson", data: EMPTY_FC as unknown as GeoJSON.GeoJSON });
+    map.addLayer({
+      id: "pfas-points-dot",
+      type: "circle",
+      source: "pfas-points",
+      minzoom: 9.2,
+      paint: {
+        "circle-radius": [
+          "case",
+          ["==", ["get", "source"], "epa_ucmr"],
+          5.5,
+          3.8,
+        ],
+        "circle-color": [
+          "case",
+          ["==", ["get", "source"], "epa_ucmr"],
+          "#e879f9",
+          "#c084fc",
+        ],
+        "circle-stroke-color": "#090d16",
+        "circle-stroke-width": 1.4,
+        "circle-opacity": 0.88,
       },
     });
 
@@ -558,6 +712,51 @@ export const WaterMap: React.FC<WaterMapProps> = ({
       });
     }
 
+    for (const envLayer of ["env-sites-federal-pfas", "env-sites-parcels", "env-sites-poly-fill"]) {
+      map.on("mouseenter", envLayer, (e) => {
+        map.getCanvas().style.cursor = "pointer";
+        const feat = e.features?.[0];
+        if (!feat) return;
+        const p = feat.properties ?? {};
+        const badgeColor = p.isActive ? "#fb7185" : "#94a3b8";
+        hoverPopup
+          .setLngLat(e.lngLat)
+          .setHTML(
+            `<div class="flex items-center gap-1.5">
+               <span style="background:${badgeColor}" class="inline-block h-2 w-2 rounded-full"></span>
+               <span class="text-[10px] font-semibold uppercase tracking-wider text-rose-300">${p.agency ?? "EPA / Military Site"}</span>
+             </div>
+             <div class="mt-0.5 text-xs font-semibold text-white">${p.name ?? ""}</div>
+             <div class="text-[10px] text-slate-400">${p.status ?? ""}${p.affectedMedia ? ` · ${p.affectedMedia}` : ""}</div>`,
+          )
+          .addTo(map);
+      });
+      map.on("mouseleave", envLayer, () => {
+        map.getCanvas().style.cursor = "";
+        hoverPopup.remove();
+      });
+    }
+
+    map.on("mouseenter", "pfas-points-dot", (e) => {
+      map.getCanvas().style.cursor = "pointer";
+      const feat = e.features?.[0];
+      if (!feat) return;
+      const p = feat.properties ?? {};
+      const maxVal = p.maxResultNgL ? ` · Max ${p.maxResultNgL} ng/L` : "";
+      hoverPopup
+        .setLngLat(e.lngLat)
+        .setHTML(
+          `<div class="text-[10px] font-semibold uppercase tracking-wider text-fuchsia-300">${p.source === "epa_ucmr" ? "EPA UCMR PFAS Detection" : "SWRCB GAMA PFAS Well"}</div>
+           <div class="mt-0.5 text-xs font-semibold text-white">${p.name ?? ""}</div>
+           <div class="text-[10px] text-slate-400">${p.contaminants ?? ""}${maxVal}</div>`,
+        )
+        .addTo(map);
+    });
+    map.on("mouseleave", "pfas-points-dot", () => {
+      map.getCanvas().style.cursor = "";
+      hoverPopup.remove();
+    });
+
     for (const mLayer of ["water-mains-feeder", "water-mains-local"]) {
       map.on("mouseenter", mLayer, (e) => {
         map.getCanvas().style.cursor = "pointer";
@@ -643,6 +842,62 @@ export const WaterMap: React.FC<WaterMapProps> = ({
         return;
       }
 
+      const envPtFeatures = map.queryRenderedFeatures(e.point, {
+        layers: ["env-sites-federal-pfas", "env-sites-parcels"],
+      });
+      if (envPtFeatures.length > 0) {
+        const p = envPtFeatures[0].properties ?? {};
+        callbacksRef.current.onSelectItem({
+          kind: "environmental_site",
+          slug: String(p.siteKey ?? ""),
+          name: String(p.name ?? ""),
+          agency: String(p.agency ?? ""),
+          county: String(p.county ?? ""),
+          status: String(p.status ?? ""),
+          isActive: Boolean(p.isActive),
+          externalId: String(p.externalId ?? ""),
+          category: String(p.category ?? ""),
+          affectedMedia: String(p.affectedMedia ?? ""),
+          contaminants: String(p.contaminants ?? ""),
+          pfasPresence: String(p.pfasPresence ?? ""),
+          pfoaMaxPpt: p.pfoaMaxPpt ? Number(p.pfoaMaxPpt) : undefined,
+          pfosMaxPpt: p.pfosMaxPpt ? Number(p.pfosMaxPpt) : undefined,
+          lat: Number(p.lat ?? 0),
+          lon: Number(p.lon ?? 0),
+          description: String(p.description ?? ""),
+          sourceUrl: String(p.reportUrl ?? ""),
+        });
+        return;
+      }
+
+      const pfasFeatures = map.queryRenderedFeatures(e.point, {
+        layers: ["pfas-points-dot"],
+      });
+      if (pfasFeatures.length > 0) {
+        const p = pfasFeatures[0].properties ?? {};
+        callbacksRef.current.onSelectItem({
+          kind: "pfas_point",
+          slug: String(p.siteKey ?? ""),
+          name: String(p.name ?? "PFAS Monitoring Point"),
+          agency: p.source === "epa_ucmr" ? "U.S. EPA UCMR 5 Drinking Water Testing" : "CA SWRCB GAMA Groundwater Program",
+          contaminants: String(p.contaminants ?? ""),
+          maxResultNgL: p.maxResultNgL !== undefined ? Number(p.maxResultNgL) : undefined,
+          aboveHbsl: Boolean(p.aboveHbsl),
+          samplePoint: String(p.samplePoint ?? ""),
+          waterType: String(p.waterType ?? ""),
+          latestDate: String(p.latestDate ?? ""),
+          lat: Number(p.lat ?? 0),
+          lon: Number(p.lon ?? 0),
+          description: p.source === "epa_ucmr"
+            ? `EPA Unregulated Contaminant Monitoring Rule (${p.ucmrCycle ?? "UCMR 5"}) confirmed PFAS detection at or above Minimum Reporting Level.`
+            : "Groundwater well included in California SWRCB GAMA 2023 PFAS data release.",
+          sourceUrl: p.source === "epa_ucmr"
+            ? "https://echo.epa.gov/trends/pfas-tools"
+            : "https://www.waterboards.ca.gov/gama/",
+        });
+        return;
+      }
+
       const aqFeatures = map.queryRenderedFeatures(e.point, {
         layers: ["aqueducts-core", "aqueducts-glow", "aqueducts-approx"],
       });
@@ -689,6 +944,34 @@ export const WaterMap: React.FC<WaterMapProps> = ({
           description: String(p.purpose ?? "Water main verified via SF Public Works street excavation permit."),
           dataSource: String(p.dataSource ?? "DataSF Street-Use Permits"),
           accuracy: "permit",
+        });
+        return;
+      }
+
+      const envPolyFeatures = map.queryRenderedFeatures(e.point, {
+        layers: ["env-sites-poly-fill"],
+      });
+      if (envPolyFeatures.length > 0) {
+        const p = envPolyFeatures[0].properties ?? {};
+        callbacksRef.current.onSelectItem({
+          kind: "environmental_site",
+          slug: String(p.siteKey ?? ""),
+          name: String(p.name ?? ""),
+          agency: String(p.agency ?? ""),
+          county: String(p.county ?? ""),
+          status: String(p.status ?? ""),
+          isActive: Boolean(p.isActive),
+          externalId: String(p.externalId ?? ""),
+          category: String(p.category ?? ""),
+          affectedMedia: String(p.affectedMedia ?? ""),
+          contaminants: String(p.contaminants ?? ""),
+          pfasPresence: String(p.pfasPresence ?? ""),
+          pfoaMaxPpt: p.pfoaMaxPpt ? Number(p.pfoaMaxPpt) : undefined,
+          pfosMaxPpt: p.pfosMaxPpt ? Number(p.pfosMaxPpt) : undefined,
+          lat: Number(p.lat ?? 0),
+          lon: Number(p.lon ?? 0),
+          description: String(p.description ?? ""),
+          sourceUrl: String(p.reportUrl ?? ""),
         });
         return;
       }

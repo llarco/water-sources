@@ -49,3 +49,21 @@ func TestExtractPipeDetails(t *testing.T) {
 		t.Fatalf("unexpected details: d=%d mat=%q feeder=%v", d2, mat2, feeder2)
 	}
 }
+
+func TestDecodeEnviroStorMediaAndNPL(t *testing.T) {
+	got := decodeEnviroStorMedia("SOIL, AQUI, SOIL, SURFW, NMA, SV")
+	if !strings.Contains(got, "Aquifer / Groundwater") || !strings.Contains(got, "Surface Water") || !strings.Contains(got, "Soil Vapor") {
+		t.Fatalf("unexpected decoded media: %q", got)
+	}
+	if strings.Count(got, "Soil") != 2 { // "Soil" and "Soil Vapor"
+		t.Fatalf("expected deduplicated Soil entries, got %q", got)
+	}
+	st, active := decodeNPLStatus("F")
+	if !active || !strings.Contains(st, "Final NPL") {
+		t.Fatalf("unexpected NPL F decode: %q active=%v", st, active)
+	}
+	_, activeD := decodeNPLStatus("D")
+	if activeD {
+		t.Fatalf("expected Deleted NPL to be inactive")
+	}
+}
