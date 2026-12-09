@@ -11,7 +11,7 @@ interface LayerControlsProps {
 
 const LAYER_ITEMS: { key: keyof LayerVisibility; label: string; color: string }[] = [
   { key: "aqueducts", label: "Aqueducts & Tunnels", color: "bg-sky-400" },
-  { key: "waterMains", label: "Street Water Mains (SF Permits)", color: "bg-cyan-300" },
+  { key: "waterMains", label: "Street Water Mains (Permits & GIS)", color: "bg-cyan-300" },
   { key: "reservoirs", label: "Reservoirs", color: "bg-sky-300" },
   { key: "treatmentPlants", label: "Treatment & UV Plants", color: "bg-amber-400" },
   { key: "intakesAndCreeks", label: "Creeks & Intakes", color: "bg-emerald-400" },
@@ -122,7 +122,7 @@ export const LayerControls: React.FC<LayerControlsProps> = ({
               <span>Dashed = Underground / Approximate</span>
             </div>
             <div className="pt-0.5 text-slate-500">
-              Zoom into San Francisco to reveal permit-verified street water mains.
+              Zoom into SF, Oakland, East Palo Alto, or San Jose to reveal street water mains.
             </div>
           </div>
         </div>

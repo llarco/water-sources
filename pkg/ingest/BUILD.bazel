@@ -3,6 +3,7 @@ load("@rules_go//go:def.bzl", "go_library", "go_test")
 go_library(
     name = "ingest",
     srcs = [
+        "bay_area_mains.go",
         "dwr_aqueducts.go",
         "dww_ear_safer.go",
         "ingest.go",

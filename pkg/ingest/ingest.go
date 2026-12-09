@@ -189,12 +189,17 @@ func (r *Runner) Run(ctx context.Context, opts Options) error {
 		log.Printf("[ingest] updated SAFER risk status for %d systems", saferCount)
 	}
 
-	// 9. Reconstruct SF street-level water mains from DataSF public excavation permits + street centerlines
-	r.setStage("reconstructing SF water mains from DataSF excavation permits")
+	// 9. Reconstruct street-level water mains from SF excavation permits + Bay Area agency GIS
+	r.setStage("reconstructing Bay Area street water mains from permits & agency GIS")
 	if mainsCount, err := r.ingestSFWaterMains(ctx); err != nil {
 		log.Printf("[ingest] WARN: SF water mains ingest failed (continuing): %v", err)
 	} else {
 		log.Printf("[ingest] loaded %d permit-verified SF street water mains", mainsCount)
+	}
+	if agencyMains, err := r.ingestBayAreaAgencyMains(ctx); err != nil {
+		log.Printf("[ingest] WARN: Bay Area agency water mains ingest failed (continuing): %v", err)
+	} else {
+		log.Printf("[ingest] loaded %d Bay Area agency water mains (SJW, EBMUD, East Palo Alto)", agencyMains)
 	}
 
 	// Final counts from DB
@@ -227,9 +232,19 @@ func (r *Runner) RunAqueductsOnly(ctx context.Context) (int, error) {
 	return r.ingestDWRAqueducts(ctx)
 }
 
-// RunMainsOnly ingests permit-verified street-level water mains from public municipal open data.
+// RunBayAreaAgencyMainsOnly ingests non-SF Bay Area agency water main GIS layers (SJW, EBMUD, East Palo Alto).
+func (r *Runner) RunBayAreaAgencyMainsOnly(ctx context.Context) (int, error) {
+	return r.ingestBayAreaAgencyMains(ctx)
+}
+
+// RunMainsOnly ingests permit-verified & agency GIS street-level water mains across the Bay Area.
 func (r *Runner) RunMainsOnly(ctx context.Context) (int, error) {
-	return r.ingestSFWaterMains(ctx)
+	sfCount, err1 := r.ingestSFWaterMains(ctx)
+	agCount, err2 := r.ingestBayAreaAgencyMains(ctx)
+	if err1 != nil && err2 != nil {
+		return 0, fmt.Errorf("sf: %v; bay_area: %w", err1, err2)
+	}
+	return sfCount + agCount, nil
 }
 
 func (r *Runner) seedCatalog(ctx context.Context) (int, int, error) {

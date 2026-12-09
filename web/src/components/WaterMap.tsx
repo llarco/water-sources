@@ -607,8 +607,8 @@ export const WaterMap: React.FC<WaterMapProps> = ({
           return;
         }
         const b = map.getBounds();
-        // Only query if viewport intersects San Francisco bounding box
-        if (b.getEast() < -122.53 || b.getWest() > -122.34 || b.getNorth() < 37.69 || b.getSouth() > 37.84) {
+        // Query whenever viewport intersects the 9-county Bay Area bounding box
+        if (b.getEast() < -123.5 || b.getWest() > -121.3 || b.getNorth() < 37.0 || b.getSouth() > 38.8) {
           src.setData(EMPTY_FC as unknown as GeoJSON.GeoJSON);
           return;
         }

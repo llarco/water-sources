@@ -479,6 +479,18 @@ func (s *Server) handleTriggerIngest(w http.ResponseWriter, r *http.Request) {
 		})
 		return
 	}
+	if only == "agency_mains" {
+		n, err := s.ingestor.RunBayAreaAgencyMainsOnly(r.Context())
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{
+			"status":      "completed",
+			"agencyMains": n,
+		})
+		return
+	}
 	if only == "mains" {
 		n, err := s.ingestor.RunMainsOnly(r.Context())
 		if err != nil {
