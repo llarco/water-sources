@@ -110,40 +110,54 @@ func (r *Runner) ingestDWRLocalCanals(ctx context.Context) (int, error) {
 	upgraded := 0
 
 	// Hetch Hetchy Aqueduct: DWR surveyed centerline (Early Intake -> Pulgas Water Temple)
-	// combined with Canyon Tunnel, Peninsula delivery to Harry Tracy/SF, and tributary reservoir feeders.
+	// with Dumbarton Bay Tunnel crossing bridged and Canyon Tunnel, Peninsula delivery,
+	// and tributary reservoir feeders snapped cleanly to exact DWR endpoints.
 	if len(hetchGeoms) > 0 {
 		extensionsJSON, _ := json.Marshal(map[string]any{
 			"type": "MultiLineString",
 			"coordinates": [][][2]float64{
-				// Canyon Tunnel: O'Shaughnessy Dam -> Early Intake
-				{{-119.7877, 37.9475}, {-119.8650, 37.9120}, {-119.9675, 37.8788}},
-				// Cherry Lake & Lake Eleanor feeders to Early Intake
-				{{-119.9145, 37.9735}, {-119.9420, 37.9260}, {-119.9675, 37.8788}},
+				// Dumbarton Bay Crossing (Bay Division Pipelines / Bay Tunnel connecting East Bay & Peninsula DWR endpoints)
+				{{-122.10776, 37.49995}, {-122.11690, 37.49480}, {-122.12609, 37.48974}},
+				// Canyon Tunnel: O'Shaughnessy Dam -> exact DWR Early Intake start (-119.96609, 37.87363)
+				{{-119.7877, 37.9475}, {-119.8650, 37.9120}, {-119.96609, 37.87363}},
+				// Cherry Lake & Lake Eleanor feeders to exact DWR Early Intake start
+				{{-119.9145, 37.9735}, {-119.9420, 37.9260}, {-119.96609, 37.87363}},
 				{{-119.8780, 37.9765}, {-119.9145, 37.9735}},
-				// Calaveras & San Antonio feeders into Sunol Valley WTP
+				// Calaveras & San Antonio feeders into Sunol Valley WTP & main trunk
 				{{-121.8169, 37.4926}, {-121.8450, 37.5420}, {-121.8832, 37.5855}},
 				{{-121.8490, 37.5730}, {-121.8832, 37.5855}},
-				// Peninsula continuation: Pulgas Water Temple -> Crystal Springs -> San Andreas -> Harry Tracy WTP -> SF Sunset -> Arguello Gate
-				{{-122.3183, 37.4793}, {-122.3380, 37.5010}, {-122.3627, 37.5284}, {-122.3880, 37.5560}, {-122.4112, 37.5825}, {-122.4357, 37.6247}, {-122.4560, 37.6880}, {-122.4820, 37.7565}, {-122.4586, 37.7891}},
-				// Pilarcitos feeder
+				// Peninsula continuation snapped to exact DWR Pulgas Water Temple endpoint (-122.31721, 37.48327)
+				// -> Crystal Springs -> San Andreas -> Harry Tracy WTP -> SF Sunset -> Arguello Gate
+				{
+					{-122.31721, 37.48327},
+					{-122.3380, 37.5010},
+					{-122.3627, 37.5284},
+					{-122.3880, 37.5560},
+					{-122.4112, 37.5825},
+					{-122.4357, 37.6247},
+					{-122.4560, 37.6880},
+					{-122.4820, 37.7565},
+					{-122.4586, 37.7891},
+				},
+				// Pilarcitos feeder into San Andreas Reservoir
 				{{-122.4214, 37.5476}, {-122.4112, 37.5825}},
 			},
 		})
 		if err := r.replaceAqueductWithGeoJSONs(ctx, "hetch-hetchy-aqueduct",
 			append(hetchGeoms, string(extensionsJSON)),
-			"California DWR GIS (i12 Canals & Aqueducts) + SFPUC Peninsula/Sierra extensions",
+			"California DWR GIS (i12 Canals & Aqueducts) + Bay Tunnel & SFPUC extensions",
 		); err == nil {
 			upgraded++
-			log.Printf("[ingest/dwr] upgraded hetch-hetchy-aqueduct with DWR surveyed centerline (%d parts)", len(hetchGeoms))
+			log.Printf("[ingest/dwr] upgraded hetch-hetchy-aqueduct with continuous DWR surveyed centerline (%d parts)", len(hetchGeoms))
 		}
 	}
 
-	// Mokelumne Aqueduct: DWR surveyed centerline (Pardee -> Orinda) + terminal spur to Briones/San Pablo/Sobrante
+	// Mokelumne Aqueduct: DWR surveyed centerline (Pardee -> Lafayette) snapped to Orinda/Oakland & Briones/Sobrante
 	if len(mokelumneGeoms) > 0 {
 		spurJSON, _ := json.Marshal(map[string]any{
 			"type": "MultiLineString",
 			"coordinates": [][][2]float64{
-				{{-122.1470, 37.8920}, {-122.1818, 37.8780}, {-122.2480, 37.8550}},
+				{{-122.14709, 37.89210}, {-122.1818, 37.8780}, {-122.2480, 37.8550}},
 				{{-122.1818, 37.8780}, {-122.2085, 37.9125}, {-122.2602, 37.9441}, {-122.2886, 37.9688}},
 			},
 		})
@@ -152,15 +166,20 @@ func (r *Runner) ingestDWRLocalCanals(ctx context.Context) (int, error) {
 			"California DWR GIS (i12 Canals & Aqueducts — Mokelumne Aqueduct)",
 		); err == nil {
 			upgraded++
-			log.Printf("[ingest/dwr] upgraded mokelumne-aqueduct with DWR surveyed centerline (%d parts)", len(mokelumneGeoms))
+			log.Printf("[ingest/dwr] upgraded mokelumne-aqueduct with continuous DWR surveyed centerline (%d parts)", len(mokelumneGeoms))
 		}
 	}
 
-	// Los Vaqueros Intake Pipeline merged into Contra Costa Canal corridor
+	// Los Vaqueros Intake Pipeline bridged across Transfer Station and connected to Contra Costa Canal
 	if len(losVaquerosGeoms) > 0 {
 		canalJSON, _ := json.Marshal(map[string]any{
 			"type": "MultiLineString",
 			"coordinates": [][][2]float64{
+				// Bridge the Los Vaqueros Transfer Station gap between DWR pipeline segments
+				{{-121.69595, 37.87928}, {-121.69002, 37.87705}},
+				// Los Vaqueros Transfer Pipeline northward to Contra Costa Canal (Randall-Bold WTP)
+				{{-121.69595, 37.87928}, {-121.7120, 37.9340}, {-121.7244, 37.9882}},
+				// Contra Costa Canal (Rock Slough -> Oakley -> Randall-Bold -> Antioch -> Concord -> Bollman -> Martinez)
 				{{-121.6085, 37.9772}, {-121.6850, 37.9890}, {-121.7244, 37.9882}, {-121.8150, 38.0050}, {-121.9020, 38.0180}, {-122.0120, 37.9920}, {-122.0558, 37.9793}, {-122.1180, 37.9960}},
 			},
 		})
@@ -169,7 +188,7 @@ func (r *Runner) ingestDWRLocalCanals(ctx context.Context) (int, error) {
 			"California DWR GIS (i12 Los Vaqueros Pipeline) + CCWD Canal",
 		); err == nil {
 			upgraded++
-			log.Printf("[ingest/dwr] upgraded contra-costa-canal with DWR Los Vaqueros pipeline (%d parts)", len(losVaquerosGeoms))
+			log.Printf("[ingest/dwr] upgraded contra-costa-canal with continuous DWR Los Vaqueros pipeline (%d parts)", len(losVaquerosGeoms))
 		}
 	}
 
