@@ -19,6 +19,7 @@ interface WaterMapProps {
   userLocation: { lat: number; lon: number } | null;
   flyToTarget: { lat: number; lon: number; zoom?: number; seq: number } | null;
   fitBoundsSeq: number;
+  resetViewSeq: number;
   onSelectItem: (item: SelectedMapItem | null) => void;
   onMapClickLookup: (lat: number, lon: number) => void;
   onSelectPWSID: (pwsid: string) => void;
@@ -154,6 +155,7 @@ export const WaterMap: React.FC<WaterMapProps> = ({
   userLocation,
   flyToTarget,
   fitBoundsSeq,
+  resetViewSeq,
   onSelectItem,
   onMapClickLookup,
   onSelectPWSID,
@@ -745,15 +747,15 @@ export const WaterMap: React.FC<WaterMapProps> = ({
     animFrameRef.current = requestAnimationFrame(animate);
   };
 
-  // Initialize MapLibre once (centered on Bay Area by default)
+  // Initialize MapLibre once (centered on full Bay Area overview by default)
   useEffect(() => {
     if (!containerRef.current || mapRef.current) return;
     const isDesktop = window.innerWidth >= 1024;
     const map = new maplibregl.Map({
       container: containerRef.current,
       style: buildBasemapStyle(basemap),
-      center: isDesktop ? [-121.65, 37.82] : [-122.15, 37.75],
-      zoom: isDesktop ? 7.6 : 8.2,
+      center: isDesktop ? [-121.65, 37.82] : [-122.05, 37.78],
+      zoom: isDesktop ? 7.6 : 7.4,
       minZoom: 5,
       maxZoom: 19,
       attributionControl: { compact: true },
@@ -814,6 +816,19 @@ export const WaterMap: React.FC<WaterMapProps> = ({
       },
     );
   }, [lookup, fitBoundsSeq]);
+
+  // Fly back to full Bay Area overview when user resets
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || resetViewSeq === 0) return;
+    const isDesktop = window.innerWidth >= 1024;
+    map.flyTo({
+      center: isDesktop ? [-121.65, 37.82] : [-122.05, 37.78],
+      zoom: isDesktop ? 7.6 : 7.4,
+      padding: { top: 0, bottom: 0, left: 0, right: 0 },
+      duration: 900,
+    });
+  }, [resetViewSeq]);
 
   // Fly to a specific feature or address when clicked in the sidebar
   useEffect(() => {

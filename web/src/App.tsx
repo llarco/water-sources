@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useState } from "react";
 import {
   AlertCircle,
   ChevronDown,
@@ -71,7 +71,7 @@ export const App: React.FC = () => {
     seq: number;
   } | null>(null);
   const [fitBoundsSeq, setFitBoundsSeq] = useState(0);
-  const geoAttemptedRef = useRef(false);
+  const [resetViewSeq, setResetViewSeq] = useState(0);
 
   const loadInitialData = useCallback(async () => {
     try {
@@ -213,20 +213,16 @@ export const App: React.FC = () => {
     [runSearchCoords],
   );
 
-  // On initial mount: check ?address=... param, otherwise attempt silent auto-location
+  // On initial mount: only auto-run a lookup if ?address=... is explicitly in the URL.
+  // Otherwise start in the full Bay Area overview; users can tap "Locate" anytime.
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     const initialAddr = params.get("address");
     if (initialAddr) {
       setQueryText(initialAddr);
       runSearchAddress(initialAddr);
-      return;
     }
-    if (!geoAttemptedRef.current) {
-      geoAttemptedRef.current = true;
-      requestUserLocation(false);
-    }
-  }, [runSearchAddress, requestUserLocation]);
+  }, [runSearchAddress]);
 
   const handleToggleLayer = useCallback((key: keyof LayerVisibility) => {
     setLayers((prev) => ({ ...prev, [key]: !prev[key] }));
@@ -235,9 +231,11 @@ export const App: React.FC = () => {
   const handleReset = useCallback(() => {
     setLookup(null);
     setSelectedItem(null);
+    setUserLocation(null);
     setQueryText("");
     setError(null);
     setMobileSheet("search");
+    setResetViewSeq((s) => s + 1);
     const url = new URL(window.location.href);
     url.searchParams.delete("address");
     window.history.replaceState({}, "", url.toString());
@@ -255,6 +253,7 @@ export const App: React.FC = () => {
         userLocation={userLocation}
         flyToTarget={flyToTarget}
         fitBoundsSeq={fitBoundsSeq}
+        resetViewSeq={resetViewSeq}
         onSelectItem={setSelectedItem}
         onMapClickLookup={(lat, lon) => runSearchCoords(lat, lon)}
         onSelectPWSID={runSearchPWSID}
@@ -263,13 +262,22 @@ export const App: React.FC = () => {
       {/* Mobile Top Floating Bar (compact pill on left + Map button on right) */}
       <div className="pointer-events-none safe-top absolute inset-x-3 top-0 z-20 flex items-start justify-between gap-2 lg:hidden">
         <div className="pointer-events-auto flex items-center gap-2 rounded-xl border border-slate-700/80 bg-slate-950/88 px-2.5 py-1.5 shadow-xl backdrop-blur-xl">
-          <div className="flex h-6 w-6 items-center justify-center rounded-lg border border-sky-500/35 bg-sky-500/15 text-sky-400">
-            <Droplets className="h-3.5 w-3.5" />
-          </div>
-          <div className="leading-tight">
-            <div className="text-xs font-bold text-white">Water Sources</div>
-            <div className="text-[9px] text-sky-300/90">Bay Area, CA</div>
-          </div>
+          <button
+            type="button"
+            onClick={handleReset}
+            title="Show Full Bay Area Overview"
+            className="flex items-center gap-2 text-left"
+          >
+            <div className="flex h-6 w-6 items-center justify-center rounded-lg border border-sky-500/35 bg-sky-500/15 text-sky-400">
+              <Droplets className="h-3.5 w-3.5" />
+            </div>
+            <div className="leading-tight">
+              <div className="text-xs font-bold text-white">Water Sources</div>
+              <div className="text-[9px] text-sky-300/90">
+                {lookup ? "Tap for Full View" : "Bay Area, CA"}
+              </div>
+            </div>
+          </button>
           <a
             href="/"
             title="Homelab Portal"
@@ -316,7 +324,12 @@ export const App: React.FC = () => {
       {sidebarOpen && (
         <aside className="pointer-events-auto absolute bottom-3 left-3 top-3 z-30 hidden w-[420px] flex-col overflow-hidden rounded-2xl border border-slate-700/75 bg-[#0b1120]/90 shadow-2xl backdrop-blur-xl lg:flex">
           <div className="flex items-center justify-between border-b border-slate-800/90 px-4 py-3">
-            <div className="flex items-center gap-2.5">
+            <button
+              type="button"
+              onClick={handleReset}
+              title="Show Full Bay Area Overview"
+              className="flex items-center gap-2.5 text-left"
+            >
               <div className="flex h-8 w-8 items-center justify-center rounded-xl border border-sky-500/35 bg-sky-500/15 text-sky-400">
                 <Droplets className="h-4 w-4" />
               </div>
@@ -329,8 +342,19 @@ export const App: React.FC = () => {
                 </div>
                 <p className="text-[11px] text-slate-400">SWRCB · SDWIS · Aqueducts & Treatment</p>
               </div>
-            </div>
+            </button>
             <div className="flex items-center gap-1">
+              {lookup && (
+                <button
+                  type="button"
+                  onClick={handleReset}
+                  title="Return to Full Bay Area View"
+                  className="inline-flex items-center gap-1 rounded-lg border border-slate-700/80 bg-slate-800/80 px-2 py-1 text-[11px] font-medium text-slate-200 hover:border-sky-400/50 hover:text-white"
+                >
+                  <RefreshCw className="h-3 w-3" />
+                  Full View
+                </button>
+              )}
               <a
                 href="/"
                 title="Homelab Portal"
@@ -555,6 +579,7 @@ export const App: React.FC = () => {
                 onExpand={() => setMobileSheet("detail")}
                 onChangeAddress={() => setMobileSheet("search")}
                 onFitFullRoute={() => setFitBoundsSeq((s) => s + 1)}
+                onResetOverview={handleReset}
               />
             </div>
           )}
@@ -572,10 +597,17 @@ export const App: React.FC = () => {
                 <div className="flex items-center gap-1.5">
                   <button
                     type="button"
+                    onClick={handleReset}
+                    className="rounded-lg border border-slate-700 bg-slate-800 px-2 py-1 text-[11px] font-medium text-slate-200"
+                  >
+                    Full View
+                  </button>
+                  <button
+                    type="button"
                     onClick={() => setMobileSheet("search")}
                     className="rounded-lg border border-slate-700 bg-slate-800 px-2 py-1 text-[11px] font-medium text-slate-200"
                   >
-                    New Search
+                    Search
                   </button>
                   <button
                     type="button"

@@ -5,6 +5,7 @@ import {
   ChevronUp,
   Droplets,
   Factory,
+  Globe,
   MapPin,
   Search,
   Waves,
@@ -16,6 +17,7 @@ interface HighLevelFlowCardProps {
   onExpand: () => void;
   onChangeAddress: () => void;
   onFitFullRoute: () => void;
+  onResetOverview: () => void;
 }
 
 function productionColor(typeCode: string, typeName: string): string {
@@ -41,6 +43,7 @@ export const HighLevelFlowCard: React.FC<HighLevelFlowCardProps> = ({
   onExpand,
   onChangeAddress,
   onFitFullRoute,
+  onResetOverview,
 }) => {
   const retailer = lookup.systems[0];
   const wholesalers = lookup.systems.slice(1);
@@ -84,6 +87,15 @@ export const HighLevelFlowCard: React.FC<HighLevelFlowCardProps> = ({
           </div>
         </div>
         <div className="flex shrink-0 items-center gap-1">
+          <button
+            type="button"
+            onClick={onResetOverview}
+            title="Full Bay Area View"
+            className="inline-flex items-center gap-1 rounded-xl border border-slate-700/80 bg-slate-800/80 px-2 py-1.5 text-[11px] font-medium text-slate-200 hover:bg-slate-700 hover:text-white"
+          >
+            <Globe className="h-3.5 w-3.5 text-sky-400" />
+            All
+          </button>
           <button
             type="button"
             onClick={onChangeAddress}
