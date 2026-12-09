@@ -385,4 +385,95 @@ var schemaStatements = []string{
 		aqueducts_count INTEGER DEFAULT 0,
 		error_text TEXT DEFAULT ''
 	)`,
+
+	// Rich SWRCB SAFER 2026 Risk Assessment columns on water_systems
+	`ALTER TABLE water_systems ADD COLUMN IF NOT EXISTS water_quality_risk TEXT DEFAULT ''`,
+	`ALTER TABLE water_systems ADD COLUMN IF NOT EXISTS affordability_risk TEXT DEFAULT ''`,
+	`ALTER TABLE water_systems ADD COLUMN IF NOT EXISTS accessibility_risk TEXT DEFAULT ''`,
+	`ALTER TABLE water_systems ADD COLUMN IF NOT EXISTS tmf_risk TEXT DEFAULT ''`,
+	`ALTER TABLE water_systems ADD COLUMN IF NOT EXISTS drought_risk TEXT DEFAULT ''`,
+	`ALTER TABLE water_systems ADD COLUMN IF NOT EXISTS overdrafted_basin_risk TEXT DEFAULT ''`,
+	`ALTER TABLE water_systems ADD COLUMN IF NOT EXISTS economic_status TEXT DEFAULT ''`,
+	`ALTER TABLE water_systems ADD COLUMN IF NOT EXISTS calenviroscreen_score DOUBLE PRECISION`,
+	`ALTER TABLE water_systems ADD COLUMN IF NOT EXISTS primary_mcl_violation TEXT DEFAULT ''`,
+	`ALTER TABLE water_systems ADD COLUMN IF NOT EXISTS cec_risk TEXT DEFAULT ''`,
+
+	// Persistent Postgres geocode cache (protects upstream Photon/Census/Nominatim across restarts)
+	`CREATE TABLE IF NOT EXISTS geocode_cache (
+		cache_key TEXT PRIMARY KEY,
+		matched_address TEXT NOT NULL,
+		lat DOUBLE PRECISION NOT NULL,
+		lon DOUBLE PRECISION NOT NULL,
+		source TEXT NOT NULL,
+		updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+	)`,
+
+	// Measured tap water quality lab samples (EPA SDWIS LCR Lead/Copper + CCR regulated analytes vs CA MCL & OEHHA PHG)
+	`CREATE TABLE IF NOT EXISTS water_quality_samples (
+		sample_key TEXT PRIMARY KEY,
+		pwsid TEXT NOT NULL,
+		analyte_code TEXT NOT NULL,
+		analyte_name TEXT NOT NULL,
+		result_value DOUBLE PRECISION,
+		result_text TEXT DEFAULT '',
+		unit TEXT DEFAULT '',
+		mcl_value DOUBLE PRECISION,
+		phg_value DOUBLE PRECISION,
+		exceeds_mcl BOOLEAN DEFAULT FALSE,
+		exceeds_phg BOOLEAN DEFAULT FALSE,
+		sample_date TEXT DEFAULT '',
+		source TEXT DEFAULT ''
+	)`,
+
+	`CREATE INDEX IF NOT EXISTS idx_water_quality_samples_pwsid ON water_quality_samples (pwsid)`,
+
+	// Live CA DWR CDEC daily reservoir storage & Sierra snowpack SWE
+	`CREATE TABLE IF NOT EXISTS reservoir_live_levels (
+		station_id TEXT PRIMARY KEY,
+		feature_slug TEXT DEFAULT '',
+		station_name TEXT NOT NULL,
+		kind TEXT NOT NULL,
+		storage_af DOUBLE PRECISION,
+		capacity_af DOUBLE PRECISION,
+		pct_capacity DOUBLE PRECISION,
+		swe_inches DOUBLE PRECISION,
+		obs_date TEXT DEFAULT '',
+		updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+	)`,
+
+	`CREATE INDEX IF NOT EXISTS idx_reservoir_live_slug ON reservoir_live_levels (feature_slug)`,
+
+	// CA DWR Bulletin 118 / SGMA Groundwater Basins
+	`CREATE TABLE IF NOT EXISTS groundwater_basins (
+		basin_subbasin_number TEXT PRIMARY KEY,
+		basin_name TEXT NOT NULL,
+		subbasin_name TEXT DEFAULT '',
+		region_office TEXT DEFAULT '',
+		sgma_priority TEXT DEFAULT '',
+		critically_overdrafted BOOLEAN DEFAULT FALSE,
+		is_adjudicated BOOLEAN DEFAULT FALSE,
+		legal_notes TEXT DEFAULT '',
+		geom geometry(MultiPolygon, 4326) NOT NULL
+	)`,
+
+	`CREATE INDEX IF NOT EXISTS idx_groundwater_basins_geom ON groundwater_basins USING GIST (geom)`,
+
+	// Water Rights (eWRIMS), Landmark Court Orders, SWRCB CDOs, FERC Relicensing, Superfund RODs & Academic Studies
+	`CREATE TABLE IF NOT EXISTS legal_water_records (
+		record_key TEXT PRIMARY KEY,
+		category TEXT NOT NULL,
+		title TEXT NOT NULL,
+		authority TEXT NOT NULL,
+		year TEXT DEFAULT '',
+		citation TEXT DEFAULT '',
+		summary TEXT NOT NULL,
+		url TEXT DEFAULT '',
+		system_pwsids TEXT[] DEFAULT '{}',
+		region_codes TEXT[] DEFAULT '{}',
+		priority_date TEXT DEFAULT '',
+		face_value_af DOUBLE PRECISION DEFAULT 0
+	)`,
+
+	`CREATE INDEX IF NOT EXISTS idx_legal_records_pwsids ON legal_water_records USING GIN (system_pwsids)`,
+	`CREATE INDEX IF NOT EXISTS idx_legal_records_regions ON legal_water_records USING GIN (region_codes)`,
 }

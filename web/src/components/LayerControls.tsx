@@ -19,7 +19,8 @@ const LAYER_ITEMS: { key: keyof LayerVisibility; label: string; color: string }[
   { key: "environmentalSites", label: "EPA Superfund & Military Sites", color: "bg-rose-400" },
   { key: "pfasLayer", label: "PFAS Detections & GAMA Wells", color: "bg-fuchsia-400" },
   { key: "serviceBoundaries", label: "Service Boundaries (SABL)", color: "bg-emerald-500/70" },
-  { key: "backgroundCanals", label: "Other Bay Area Canals", color: "bg-slate-400" },
+  { key: "groundwaterBasins", label: "SGMA Groundwater Basins (B118)", color: "bg-teal-400/80" },
+  { key: "backgroundCanals", label: "Other Regional Canals", color: "bg-slate-400" },
 ];
 
 const BASEMAPS: BasemapId[] = ["dark", "vector", "terrain", "satellite"];

@@ -162,13 +162,36 @@ func (r *Runner) Run(ctx context.Context, opts Options) error {
 		log.Printf("[ingest] WARN: system enrichments: %v", err)
 	}
 
-	// 5. Ingest EPA/SWRCB SDWIS facilities, wholesale links, treatments & violations
-	r.setStage("fetching EPA/SWRCB SDWIS facilities, wholesale connections & treatments")
-	facCount, err := r.ingestSDWIS(ctx, opts.Counties)
+	// 5. Ingest EPA bulk SDWIS facilities, wholesale links & Lead/Copper 90th-percentile samples (zero 429s)
+	r.setStage("streaming EPA bulk SDWA facilities, wholesale links & Lead/Copper lab results")
+	facCount, lcrCount, err := r.ingestSDWISBulk(ctx)
 	if err != nil {
-		log.Printf("[ingest] WARN: SDWIS ingest partial error: %v", err)
+		log.Printf("[ingest] WARN: bulk SDWIS ingest failed (%v), falling back to REST", err)
+		facCount, _ = r.ingestSDWIS(ctx, opts.Counties)
+	} else {
+		log.Printf("[ingest] upserted %d bulk SDWIS facilities & %d Lead/Copper lab samples", facCount, lcrCount)
 	}
-	log.Printf("[ingest] upserted %d SDWIS facilities", facCount)
+
+	// 5b. Seed curated CCR water-quality profiles, water rights, court orders & academic records
+	r.setStage("seeding water rights, court orders, academic studies & CCR lab profiles")
+	legalCount, ccrCount := r.SeedLegalAndQualityCatalog(ctx)
+	log.Printf("[ingest] seeded %d legal/academic records & %d CCR lab analytes", legalCount, ccrCount)
+
+	// 5c. Fetch live CA DWR CDEC reservoir storage & Sierra Nevada snowpack SWE
+	r.setStage("fetching live CA DWR CDEC reservoir storage & Sierra snowpack")
+	if cdecCount, err := r.IngestCDECLive(ctx); err != nil {
+		log.Printf("[ingest] WARN: CDEC live ingest partial error: %v", err)
+	} else {
+		log.Printf("[ingest] updated %d live CDEC reservoir/snowpack stations", cdecCount)
+	}
+
+	// 5d. Fetch CA DWR Bulletin 118 / SGMA Groundwater Basins
+	r.setStage("fetching CA DWR Bulletin 118 / SGMA groundwater basins")
+	if sgmaCount, err := r.IngestSGMABasins(ctx); err != nil {
+		log.Printf("[ingest] WARN: SGMA basins ingest partial error: %v", err)
+	} else {
+		log.Printf("[ingest] loaded %d CA DWR Bulletin 118 groundwater basins", sgmaCount)
+	}
 
 	// 6. Match SDWIS facilities to verified spatial coordinates (water_features)
 	r.setStage("linking SDWIS facilities to geographic coordinates")
@@ -270,13 +293,55 @@ func (r *Runner) RunEnvironmentalOnly(ctx context.Context) (int, int, error) {
 }
 
 // RunReservoirsOnly refreshes the curated infrastructure catalog (including covered urban
-// distribution reservoirs like Summit Reservoir in Berkeley) and ingests all Bay Area public
-// reservoirs from CA DWR DSOD + municipal water tank GIS feeds.
+// distribution reservoirs like Summit Reservoir in Berkeley) and ingests all public
+// reservoirs from CA DWR DSOD + municipal water tank GIS feeds + live CDEC storage.
 func (r *Runner) RunReservoirsOnly(ctx context.Context) (int, error) {
 	if _, _, err := r.seedCatalog(ctx); err != nil {
 		return 0, err
 	}
-	return r.IngestPublicReservoirs(ctx)
+	n, err := r.IngestPublicReservoirs(ctx)
+	_, _ = r.IngestCDECLive(ctx)
+	return n, err
+}
+
+// RunCDECOnly refreshes live CA DWR CDEC reservoir storage and Sierra Nevada snowpack SWE.
+func (r *Runner) RunCDECOnly(ctx context.Context) (int, error) {
+	return r.IngestCDECLive(ctx)
+}
+
+// RunEnrichmentRefresh refreshes bulk EPA SDWIS facilities & LCR Lead/Copper lab samples,
+// multi-year EAR, SAFER 2026 multi-factor risk scores, CDEC live storage, SGMA basins,
+// Sierra river corridors, and legal/academic records without re-scraping 87k water mains.
+func (r *Runner) RunEnrichmentRefresh(ctx context.Context) (map[string]any, error) {
+	aqCount, featCount, err := r.seedCatalog(ctx)
+	if err != nil {
+		return nil, err
+	}
+	dwrCount, _ := r.ingestDWRAqueducts(ctx)
+	facCount, lcrCount, err := r.ingestSDWISBulk(ctx)
+	if err != nil {
+		log.Printf("[ingest/enrichment] WARN: bulk SDWIS: %v", err)
+	}
+	linked, _ := r.linkFacilitiesToFeatures(ctx)
+	legalCount, ccrCount := r.SeedLegalAndQualityCatalog(ctx)
+	cdecCount, _ := r.IngestCDECLive(ctx)
+	sgmaCount, _ := r.IngestSGMABasins(ctx)
+	earCount, _ := r.ingestEAR(ctx)
+	saferCount, _ := r.ingestSAFER(ctx)
+	return map[string]any{
+		"aqueductsSeeded": aqCount,
+		"dwrUpgraded":     dwrCount,
+		"featuresSeeded":  featCount,
+		"bulkFacilities":  facCount,
+		"linkedFacs":      linked,
+		"lcrLabSamples":   lcrCount,
+		"ccrLabSamples":   ccrCount,
+		"legalRecords":    legalCount,
+		"cdecStations":    cdecCount,
+		"sgmaBasins":      sgmaCount,
+		"earRows":         earCount,
+		"saferUpdated":    saferCount,
+	}, nil
 }
 
 func (r *Runner) seedCatalog(ctx context.Context) (int, int, error) {

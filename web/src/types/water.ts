@@ -105,6 +105,68 @@ export interface RegionSummary {
   environmentalSites: number;
 }
 
+export interface SAFERRiskProfile {
+  waterQualityRisk?: string;
+  affordabilityRisk?: string;
+  accessibilityRisk?: string;
+  tmfRisk?: string;
+  droughtRisk?: string;
+  overdraftedBasinRisk?: string;
+  economicStatus?: string;
+  calEnviroScreenScore?: number;
+  primaryMclViolation?: string;
+  cecRisk?: string;
+}
+
+export interface WaterQualitySample {
+  analyteCode: string;
+  analyteName: string;
+  resultValue?: number;
+  resultText?: string;
+  unit?: string;
+  mclValue?: number;
+  phgValue?: number;
+  exceedsMcl: boolean;
+  exceedsPhg: boolean;
+  sampleDate?: string;
+  source?: string;
+}
+
+export interface LiveStationReading {
+  stationId: string;
+  featureSlug?: string;
+  stationName: string;
+  kind: "reservoir" | "snowpack" | string;
+  storageAf?: number;
+  capacityAf?: number;
+  pctCapacity?: number;
+  sweInches?: number;
+  obsDate?: string;
+}
+
+export interface GroundwaterBasinInfo {
+  basinNumber: string;
+  basinName: string;
+  subbasinName?: string;
+  sgmaPriority?: string;
+  criticallyOverdrafted: boolean;
+  isAdjudicated: boolean;
+  legalNotes?: string;
+}
+
+export interface LegalWaterRecord {
+  recordKey: string;
+  category: "water_right" | "court_order" | "swrcb_order" | "ferc_relicensing" | "superfund_rod" | "academic_study" | string;
+  title: string;
+  authority: string;
+  year?: string;
+  citation?: string;
+  summary: string;
+  url?: string;
+  priorityDate?: string;
+  faceValueAf?: number;
+}
+
 export interface WaterSystemDetail {
   pwsid: string;
   name: string;
@@ -134,6 +196,8 @@ export interface WaterSystemDetail {
   earUrl: string;
   dwwUrl: string;
   summary: string;
+  saferRisk?: SAFERRiskProfile;
+  qualitySamples?: WaterQualitySample[];
   production: ProductionSlice[];
   facilities: FacilityDetail[];
   wholesaleLinks: WholesaleEdge[];
@@ -200,6 +264,8 @@ export interface LookupResponse {
   primaryPwsid: string;
   overlappingSystems: BoundaryMatch[];
   systems: WaterSystemDetail[];
+  groundwaterBasin?: GroundwaterBasinInfo;
+  legalRecords?: LegalWaterRecord[];
   environmentalContext?: EnvironmentalContext;
   mapLayers: MapLayers;
   bounds?: [number, number, number, number];
@@ -246,6 +312,8 @@ export interface OverviewResponse {
   serviceBoundaries: GeoJSONCollection;
   environmentalSites?: GeoJSONCollection;
   pfasPoints?: GeoJSONCollection;
+  liveReservoirs?: LiveStationReading[];
+  snowpack?: LiveStationReading[];
   stats: StatusCounts;
   regions?: RegionSummary[];
 }
@@ -269,6 +337,10 @@ export interface SelectedMapItem {
   capacityAf?: number;
   capacityMgd?: number;
   elevationFt?: number;
+  liveStorageAf?: number;
+  livePctCapacity?: number;
+  liveObsDate?: string;
+  cdecStationId?: string;
   lat?: number;
   lon?: number;
   description?: string;
@@ -305,6 +377,7 @@ export type BasemapId = "dark" | "vector" | "terrain" | "satellite";
 
 export interface LayerVisibility {
   serviceBoundaries: boolean;
+  groundwaterBasins: boolean;
   aqueducts: boolean;
   waterMains: boolean;
   backgroundCanals: boolean;

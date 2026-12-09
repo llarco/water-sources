@@ -59,6 +59,7 @@ export const App: React.FC = () => {
   const [basemap, setBasemap] = useState<BasemapId>("dark");
   const [layers, setLayers] = useState<LayerVisibility>({
     serviceBoundaries: true,
+    groundwaterBasins: false,
     aqueducts: true,
     waterMains: true,
     backgroundCanals: true,
@@ -126,6 +127,7 @@ export const App: React.FC = () => {
       setMobileSheet("summary");
       const url = new URL(window.location.href);
       url.searchParams.set("address", address);
+      url.searchParams.delete("pwsid");
       window.history.replaceState({}, "", url.toString());
     } catch (err) {
       setError(err instanceof Error ? err.message : "Lookup failed");
@@ -160,6 +162,10 @@ export const App: React.FC = () => {
       setLookup(res);
       setSidebarOpen(true);
       setMobileSheet("summary");
+      const url = new URL(window.location.href);
+      url.searchParams.set("pwsid", pwsid);
+      url.searchParams.delete("address");
+      window.history.replaceState({}, "", url.toString());
     } catch (err) {
       setError(err instanceof Error ? err.message : "System lookup failed");
     } finally {
@@ -218,16 +224,19 @@ export const App: React.FC = () => {
     [runSearchCoords],
   );
 
-  // On initial mount: only auto-run a lookup if ?address=... is explicitly in the URL.
-  // Otherwise start in the full Bay Area overview; users can tap "Locate" anytime.
+  // On initial mount: support shareable deep links (?address=..., ?pwsid=..., ?region=...).
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     const initialAddr = params.get("address");
+    const initialPwsid = params.get("pwsid");
     if (initialAddr) {
       setQueryText(initialAddr);
       runSearchAddress(initialAddr);
+    } else if (initialPwsid) {
+      setQueryText(initialPwsid);
+      runSearchPWSID(initialPwsid);
     }
-  }, [runSearchAddress]);
+  }, [runSearchAddress, runSearchPWSID]);
 
   const handleToggleLayer = useCallback((key: keyof LayerVisibility) => {
     setLayers((prev) => ({ ...prev, [key]: !prev[key] }));
@@ -244,6 +253,8 @@ export const App: React.FC = () => {
     setResetViewSeq((s) => s + 1);
     const url = new URL(window.location.href);
     url.searchParams.delete("address");
+    url.searchParams.delete("pwsid");
+    url.searchParams.delete("region");
     window.history.replaceState({}, "", url.toString());
   }, []);
 
@@ -531,6 +542,63 @@ export const App: React.FC = () => {
                         );
                       })}
                     </div>
+                  </div>
+                )}
+
+                {/* Live CA DWR CDEC Reservoir Storage & Sierra Nevada Snowpack */}
+                {((overview?.liveReservoirs && overview.liveReservoirs.length > 0) ||
+                  (overview?.snowpack && overview.snowpack.length > 0)) && (
+                  <div className="rounded-2xl border border-slate-800 bg-slate-900/65 p-3.5">
+                    <div className="flex items-center justify-between text-[11px] font-semibold text-slate-200">
+                      <span className="flex items-center gap-1.5">
+                        <Droplets className="h-3.5 w-3.5 text-sky-400" />
+                        Live Sierra Reservoirs &amp; Snowpack (DWR CDEC)
+                      </span>
+                      <span className="font-mono text-[10px] text-slate-400">
+                        {overview.liveReservoirs?.[0]?.obsDate ?? ""}
+                      </span>
+                    </div>
+                    {overview.liveReservoirs && overview.liveReservoirs.length > 0 && (
+                      <div className="mt-2 space-y-1.5">
+                        {overview.liveReservoirs.slice(0, 6).map((res) => {
+                          const pct = Math.round(res.pctCapacity ?? 0);
+                          return (
+                            <div key={res.stationId} className="space-y-0.5">
+                              <div className="flex items-center justify-between text-[11px]">
+                                <span className="truncate text-slate-300">{res.stationName}</span>
+                                <span className="shrink-0 font-mono text-[10px] text-white">
+                                  {pct}%{" "}
+                                  <span className="text-slate-500">
+                                    ({Math.round((res.storageAf ?? 0) / 1000).toLocaleString()}k AF)
+                                  </span>
+                                </span>
+                              </div>
+                              <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-800">
+                                <div
+                                  style={{ width: `${Math.min(100, Math.max(2, pct))}%` }}
+                                  className={`h-full rounded-full ${
+                                    pct >= 65 ? "bg-sky-400" : pct >= 35 ? "bg-amber-400" : "bg-rose-400"
+                                  }`}
+                                />
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                    {overview.snowpack && overview.snowpack.length > 0 && (
+                      <div className="mt-2.5 flex flex-wrap gap-1.5 border-t border-slate-800 pt-2">
+                        {overview.snowpack.map((sn) => (
+                          <span
+                            key={sn.stationId}
+                            className="rounded-lg border border-sky-500/25 bg-sky-500/10 px-2 py-0.5 text-[10px] text-sky-200"
+                          >
+                            {sn.stationId}:{" "}
+                            <strong className="font-mono">{(sn.sweInches ?? 0).toFixed(1)}&quot; SWE</strong>
+                          </span>
+                        ))}
+                      </div>
+                    )}
                   </div>
                 )}
 

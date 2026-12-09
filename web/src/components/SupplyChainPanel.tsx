@@ -14,15 +14,21 @@ import {
   Info,
   Layers,
   MapPin,
+  Scale,
   ShieldCheck,
   Waves,
 } from "lucide-react";
 import type {
   EnvironmentalContext,
   FacilityDetail,
+  GroundwaterBasinInfo,
+  LegalWaterRecord,
   LookupResponse,
   NearbyEnvironmentalSite,
+  ProductionSlice,
+  SAFERRiskProfile,
   SelectedMapItem,
+  WaterQualitySample,
   WaterSystemDetail,
 } from "../types/water";
 
@@ -70,6 +76,261 @@ function groupFacilities(facs: FacilityDetail[]) {
   const connections = facs.filter((f) => f.typeCode === "CC");
   return { treatmentPlants, surfaceSources, wells, connections };
 }
+
+function riskBadgeClass(level?: string): string {
+  const u = (level ?? "").toUpperCase();
+  if (u === "HIGH") return "border-rose-500/40 bg-rose-500/15 text-rose-200";
+  if (u === "MEDIUM") return "border-amber-500/40 bg-amber-500/15 text-amber-200";
+  if (u === "LOW") return "border-sky-500/30 bg-sky-500/10 text-sky-200";
+  return "border-emerald-500/30 bg-emerald-500/10 text-emerald-300";
+}
+
+function groupProductionByYear(slices: ProductionSlice[]): { year: number; items: ProductionSlice[] }[] {
+  const byYear = new Map<number, ProductionSlice[]>();
+  for (const s of slices) {
+    const arr = byYear.get(s.year) ?? [];
+    arr.push(s);
+    byYear.set(s.year, arr);
+  }
+  return Array.from(byYear.entries())
+    .sort((a, b) => b[0] - a[0])
+    .map(([year, items]) => ({ year, items }));
+}
+
+const QualitySamplesBox: React.FC<{ samples: WaterQualitySample[] }> = ({ samples }) => {
+  const [expanded, setExpanded] = useState(true);
+  if (!samples || samples.length === 0) return null;
+  return (
+    <div className="mt-3 rounded-xl border border-slate-800 bg-slate-950/55 p-2.5">
+      <button
+        type="button"
+        onClick={() => setExpanded((v) => !v)}
+        className="flex w-full items-center justify-between text-[10px] font-semibold uppercase tracking-wider text-sky-300"
+      >
+        <span className="flex items-center gap-1.5">
+          <FlaskConical className="h-3.5 w-3.5 text-sky-400" />
+          Tap Water Quality Lab Results ({samples.length})
+        </span>
+        {expanded ? <ChevronDown className="h-3.5 w-3.5" /> : <ChevronRight className="h-3.5 w-3.5" />}
+      </button>
+      {expanded && (
+        <div className="mt-2 space-y-1.5">
+          {samples.map((s) => {
+            const valLabel =
+              s.resultText
+                ? s.resultText
+                : s.resultValue !== undefined
+                  ? `${Number(s.resultValue.toFixed(2))} ${s.unit ?? ""}`.trim()
+                  : "—";
+            return (
+              <div
+                key={`${s.analyteCode}-${s.source}`}
+                className="rounded-lg border border-slate-800/80 bg-slate-900/60 px-2 py-1.5 text-[11px]"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-medium text-slate-200">{s.analyteName}</span>
+                  <span className="shrink-0 font-mono text-[11px] font-semibold text-white">
+                    {valLabel}
+                  </span>
+                </div>
+                {(s.mclValue !== undefined || s.phgValue !== undefined) && (
+                  <div className="mt-0.5 flex flex-wrap items-center justify-between gap-1 text-[10px]">
+                    <span className="text-slate-400">
+                      {s.mclValue !== undefined ? `CA MCL/AL: ${s.mclValue} ${s.unit ?? ""}` : ""}
+                      {s.mclValue !== undefined && s.phgValue !== undefined ? " · " : ""}
+                      {s.phgValue !== undefined ? `OEHHA PHG: ${s.phgValue} ${s.unit ?? ""}` : ""}
+                    </span>
+                    <span
+                      className={`rounded-full px-1.5 py-0.5 text-[9px] font-semibold ${
+                        s.exceedsMcl
+                          ? "bg-rose-500/20 text-rose-300"
+                          : s.exceedsPhg
+                            ? "bg-amber-500/15 text-amber-300"
+                            : "bg-emerald-500/15 text-emerald-300"
+                      }`}
+                    >
+                      {s.exceedsMcl
+                        ? "Above MCL"
+                        : s.exceedsPhg
+                          ? "Below MCL · Above PHG"
+                          : "Below PHG & MCL"}
+                    </span>
+                  </div>
+                )}
+              </div>
+            );
+          })}
+          <div className="text-[10px] text-slate-500">
+            Sources: EPA SDWIS Lead &amp; Copper Rule (90th percentile) &amp; Agency Annual CCRs vs. CA MCL &amp; OEHHA Public Health Goals.
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};
+
+const SAFERRiskStrip: React.FC<{ risk: SAFERRiskProfile }> = ({ risk }) => {
+  const pills = [
+    { label: "Water Quality", val: risk.waterQualityRisk },
+    { label: "Affordability", val: risk.affordabilityRisk },
+    { label: "Drought", val: risk.droughtRisk },
+    { label: "TMF Capacity", val: risk.tmfRisk },
+  ].filter((p) => p.val && p.val !== "Not Assessed");
+
+  if (pills.length === 0 && risk.calEnviroScreenScore === undefined) return null;
+  return (
+    <div className="mt-2.5 rounded-xl border border-slate-800 bg-slate-950/50 p-2.5">
+      <div className="flex items-center justify-between text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+        <span>SWRCB SAFER Risk Assessment</span>
+        {risk.economicStatus && <span className="text-slate-300">{risk.economicStatus}</span>}
+      </div>
+      <div className="mt-1.5 flex flex-wrap gap-1.5">
+        {pills.map((p) => (
+          <span
+            key={p.label}
+            className={`rounded-full border px-2 py-0.5 text-[10px] font-medium ${riskBadgeClass(p.val)}`}
+          >
+            {p.label}: {p.val}
+          </span>
+        ))}
+        {risk.overdraftedBasinRisk && risk.overdraftedBasinRisk !== "NONE" && (
+          <span className={`rounded-full border px-2 py-0.5 text-[10px] font-medium ${riskBadgeClass(risk.overdraftedBasinRisk)}`}>
+            Overdrafted Basin: {risk.overdraftedBasinRisk}
+          </span>
+        )}
+        {risk.calEnviroScreenScore !== undefined && (
+          <span className="rounded-full border border-slate-700 bg-slate-900 px-2 py-0.5 font-mono text-[10px] text-slate-300">
+            CalEnviroScreen: {risk.calEnviroScreenScore.toFixed(1)}
+          </span>
+        )}
+      </div>
+    </div>
+  );
+};
+
+const LegalAndAcademicCard: React.FC<{
+  basin?: GroundwaterBasinInfo;
+  records?: LegalWaterRecord[];
+}> = ({ basin, records }) => {
+  const [open, setOpen] = useState(true);
+  if (!basin && (!records || records.length === 0)) return null;
+
+  const catBadge = (cat: string) => {
+    switch (cat) {
+      case "water_right":
+        return { label: "Water Right (eWRIMS)", cls: "bg-sky-500/15 text-sky-300 border-sky-500/30" };
+      case "court_order":
+        return { label: "Court Ruling", cls: "bg-violet-500/15 text-violet-300 border-violet-500/30" };
+      case "swrcb_order":
+        return { label: "SWRCB Order / SGMA", cls: "bg-amber-500/15 text-amber-300 border-amber-500/30" };
+      case "ferc_relicensing":
+        return { label: "FERC Docket", cls: "bg-cyan-500/15 text-cyan-300 border-cyan-500/30" };
+      case "superfund_rod":
+        return { label: "EPA Superfund ROD", cls: "bg-rose-500/15 text-rose-300 border-rose-500/30" };
+      default:
+        return { label: "Academic Study", cls: "bg-emerald-500/15 text-emerald-300 border-emerald-500/30" };
+    }
+  };
+
+  return (
+    <div className="rounded-2xl border border-slate-800 bg-slate-900/75 p-3">
+      <button
+        type="button"
+        onClick={() => setOpen((v) => !v)}
+        className="flex w-full items-center justify-between text-left"
+      >
+        <span className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-slate-200">
+          <Scale className="h-3.5 w-3.5 text-violet-400" />
+          Water Rights, SGMA Basin, Court Orders &amp; Research
+        </span>
+        {open ? <ChevronDown className="h-3.5 w-3.5 text-slate-400" /> : <ChevronRight className="h-3.5 w-3.5 text-slate-400" />}
+      </button>
+
+      {open && (
+        <div className="mt-2.5 space-y-2.5">
+          {basin && (
+            <div className="rounded-xl border border-teal-500/30 bg-teal-500/10 p-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-1">
+                <div className="text-[10px] font-semibold uppercase tracking-wider text-teal-300">
+                  Underlying CA DWR B118 Groundwater Basin ({basin.basinNumber})
+                </div>
+                <div className="flex flex-wrap gap-1">
+                  {basin.sgmaPriority && (
+                    <span className="rounded-full bg-slate-900/80 px-2 py-0.5 text-[10px] font-medium text-slate-200">
+                      SGMA: {basin.sgmaPriority} Priority
+                    </span>
+                  )}
+                  {basin.criticallyOverdrafted && (
+                    <span className="rounded-full bg-rose-500/20 px-2 py-0.5 text-[10px] font-semibold text-rose-300">
+                      Critically Overdrafted
+                    </span>
+                  )}
+                  {basin.isAdjudicated && (
+                    <span className="rounded-full bg-violet-500/20 px-2 py-0.5 text-[10px] font-semibold text-violet-200">
+                      Court-Adjudicated
+                    </span>
+                  )}
+                </div>
+              </div>
+              <div className="mt-1 text-xs font-bold text-white">
+                {basin.basinName}
+                {basin.subbasinName && basin.subbasinName !== basin.basinName ? ` — ${basin.subbasinName}` : ""}
+              </div>
+              {basin.legalNotes && (
+                <p className="mt-1 text-[11px] leading-relaxed text-slate-300">{basin.legalNotes}</p>
+              )}
+            </div>
+          )}
+
+          {records && records.length > 0 && (
+            <div className="space-y-1.5">
+              {records.map((rec) => {
+                const badge = catBadge(rec.category);
+                return (
+                  <div
+                    key={rec.recordKey}
+                    className="rounded-xl border border-slate-800 bg-slate-950/60 p-2.5"
+                  >
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className={`rounded-full border px-2 py-0.5 text-[9px] font-semibold uppercase ${badge.cls}`}>
+                        {badge.label}
+                      </span>
+                      {rec.year && <span className="font-mono text-[10px] text-slate-400">{rec.year}</span>}
+                      {rec.faceValueAf && rec.faceValueAf > 0 ? (
+                        <span className="font-mono text-[10px] text-sky-300">
+                          {rec.faceValueAf.toLocaleString()} AF/yr
+                        </span>
+                      ) : null}
+                    </div>
+                    <div className="mt-1 flex items-start justify-between gap-2">
+                      <div className="text-xs font-semibold text-white">{rec.title}</div>
+                      {rec.url && (
+                        <a
+                          href={rec.url}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="shrink-0 rounded-md p-1 text-sky-400 hover:bg-slate-800"
+                          title="Open source document"
+                        >
+                          <ExternalLink className="h-3 w-3" />
+                        </a>
+                      )}
+                    </div>
+                    <div className="text-[10px] text-slate-400">
+                      {rec.authority}
+                      {rec.citation ? ` · ${rec.citation}` : ""}
+                    </div>
+                    <p className="mt-1 text-[11px] leading-relaxed text-slate-300">{rec.summary}</p>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+};
 
 const SystemCard: React.FC<{
   system: WaterSystemDetail;
@@ -159,43 +420,80 @@ const SystemCard: React.FC<{
         <p className="mt-2.5 text-xs leading-relaxed text-slate-300">{system.summary}</p>
       )}
 
-      {/* SWRCB EAR Annual Supply Mix */}
-      {system.production.length > 0 && (
-        <div className="mt-3 rounded-xl border border-slate-800 bg-slate-950/50 p-2.5">
-          <div className="flex items-center justify-between text-[10px] font-semibold uppercase tracking-wider text-slate-400">
-            <span>SWRCB EAR Supply Mix ({system.production[0].year})</span>
-            <span>Annual Reported</span>
-          </div>
-          <div className="mt-2 flex h-2.5 w-full overflow-hidden rounded-full bg-slate-800">
-            {system.production.map((p) => (
-              <div
-                key={`${p.year}-${p.typeCode}`}
-                style={{ width: `${Math.max(p.sharePercent, 1.5)}%` }}
-                className={productionColor(p.typeCode, p.typeName)}
-                title={`${p.typeName || p.typeCode}: ${p.sharePercent.toFixed(1)}%`}
-              />
-            ))}
-          </div>
-          <div className="mt-2 space-y-1">
-            {system.production.map((p) => (
-              <div
-                key={`${p.year}-${p.typeCode}`}
-                className="flex items-center justify-between text-[11px]"
-              >
-                <div className="flex items-center gap-1.5 text-slate-300">
-                  <span
-                    className={`h-2 w-2 rounded-full ${productionColor(p.typeCode, p.typeName)}`}
-                  />
-                  <span>{p.typeName || p.typeCode}</span>
+      {/* SWRCB EAR Annual Supply Mix + Multi-Year Drought Trend */}
+      {system.production.length > 0 && (() => {
+        const byYear = groupProductionByYear(system.production);
+        const latest = byYear[0];
+        return (
+          <div className="mt-3 rounded-xl border border-slate-800 bg-slate-950/50 p-2.5">
+            <div className="flex items-center justify-between text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+              <span>SWRCB EAR Supply Mix ({latest.year})</span>
+              <span>{byYear.length > 1 ? `${byYear[byYear.length - 1].year}–${latest.year} Trend` : "Annual Reported"}</span>
+            </div>
+            <div className="mt-2 flex h-2.5 w-full overflow-hidden rounded-full bg-slate-800">
+              {latest.items.map((p) => (
+                <div
+                  key={`${p.year}-${p.typeCode}`}
+                  style={{ width: `${Math.max(p.sharePercent, 1.5)}%` }}
+                  className={productionColor(p.typeCode, p.typeName)}
+                  title={`${p.typeName || p.typeCode}: ${p.sharePercent.toFixed(1)}%`}
+                />
+              ))}
+            </div>
+            <div className="mt-2 space-y-1">
+              {latest.items.map((p) => (
+                <div
+                  key={`${p.year}-${p.typeCode}`}
+                  className="flex items-center justify-between text-[11px]"
+                >
+                  <div className="flex items-center gap-1.5 text-slate-300">
+                    <span
+                      className={`h-2 w-2 rounded-full ${productionColor(p.typeCode, p.typeName)}`}
+                    />
+                    <span>{p.typeName || p.typeCode}</span>
+                  </div>
+                  <div className="font-mono text-[11px] text-slate-200">
+                    {p.sharePercent.toFixed(1)}%{" "}
+                    <span className="text-slate-500">({fmtGallons(p.quantityGallons)})</span>
+                  </div>
                 </div>
-                <div className="font-mono text-[11px] text-slate-200">
-                  {p.sharePercent.toFixed(1)}%{" "}
-                  <span className="text-slate-500">({fmtGallons(p.quantityGallons)})</span>
+              ))}
+            </div>
+
+            {byYear.length > 1 && (
+              <div className="mt-2.5 border-t border-slate-800/80 pt-2">
+                <div className="mb-1 text-[10px] font-medium text-slate-400">
+                  Drought vs. Wet-Year Source Shift
+                </div>
+                <div className="space-y-1">
+                  {byYear.slice(0, 6).reverse().map((yr) => (
+                    <div key={yr.year} className="flex items-center gap-2">
+                      <span className="w-8 font-mono text-[10px] text-slate-400">{yr.year}</span>
+                      <div className="flex h-2 flex-1 overflow-hidden rounded-full bg-slate-800">
+                        {yr.items.map((p) => (
+                          <div
+                            key={`${yr.year}-${p.typeCode}`}
+                            style={{ width: `${Math.max(p.sharePercent, 1)}%` }}
+                            className={productionColor(p.typeCode, p.typeName)}
+                            title={`${yr.year} ${p.typeName || p.typeCode}: ${p.sharePercent.toFixed(1)}%`}
+                          />
+                        ))}
+                      </div>
+                    </div>
+                  ))}
                 </div>
               </div>
-            ))}
+            )}
           </div>
-        </div>
+        );
+      })()}
+
+      {/* SWRCB SAFER 2026 Multi-Factor Risk Breakdown */}
+      {system.saferRisk && <SAFERRiskStrip risk={system.saferRisk} />}
+
+      {/* Measured Tap Water Quality Lab Results vs CA MCL & OEHHA PHG */}
+      {system.qualitySamples && system.qualitySamples.length > 0 && (
+        <QualitySamplesBox samples={system.qualitySamples} />
       )}
 
       {/* Treatment Plants & Sources from SDWIS */}
@@ -783,6 +1081,9 @@ export const SupplyChainPanel: React.FC<SupplyChainPanelProps> = ({
           </React.Fragment>
         ))}
       </div>
+
+      {/* Water Rights, SGMA Basin, Court Orders & Academic Research */}
+      <LegalAndAcademicCard basin={lookup.groundwaterBasin} records={lookup.legalRecords} />
 
       {/* Quick link to mapped infrastructure points */}
       {lookup.mapLayers.waterFeatures.features.length > 0 && (

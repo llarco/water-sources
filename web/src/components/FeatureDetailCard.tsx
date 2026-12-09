@@ -154,8 +154,38 @@ export const FeatureDetailCard: React.FC<FeatureDetailCardProps> = ({
         ) : null}
         {item.capacityAf && item.capacityAf > 0 ? (
           <span className="rounded-lg bg-slate-900 px-2.5 py-1 text-[11px] font-medium text-sky-300">
-            Storage: {item.capacityAf.toLocaleString()} acre-ft
+            Capacity: {item.capacityAf.toLocaleString()} AF
           </span>
+        ) : null}
+        {item.livePctCapacity !== undefined && item.livePctCapacity > 0 ? (
+          <div className="w-full rounded-xl border border-sky-500/30 bg-sky-500/10 px-3 py-2">
+            <div className="flex items-center justify-between text-[11px]">
+              <span className="font-semibold text-sky-200">
+                Live Storage (CA DWR CDEC{item.cdecStationId ? ` · ${item.cdecStationId}` : ""})
+              </span>
+              <span className="font-mono font-bold text-white">
+                {Math.round(item.livePctCapacity)}% full
+              </span>
+            </div>
+            <div className="mt-1.5 h-2 w-full overflow-hidden rounded-full bg-slate-800">
+              <div
+                style={{ width: `${Math.min(100, Math.max(2, item.livePctCapacity))}%` }}
+                className={`h-full rounded-full ${
+                  item.livePctCapacity >= 65
+                    ? "bg-sky-400"
+                    : item.livePctCapacity >= 35
+                      ? "bg-amber-400"
+                      : "bg-rose-400"
+                }`}
+              />
+            </div>
+            <div className="mt-1 flex items-center justify-between text-[10px] text-slate-300">
+              <span>
+                {item.liveStorageAf ? `${Math.round(item.liveStorageAf).toLocaleString()} AF stored` : ""}
+              </span>
+              {item.liveObsDate && <span className="text-slate-400">As of {item.liveObsDate}</span>}
+            </div>
+          </div>
         ) : null}
         {item.capacityMgd && item.capacityMgd > 0 ? (
           <span className="rounded-lg bg-slate-900 px-2.5 py-1 text-[11px] font-medium text-amber-300">

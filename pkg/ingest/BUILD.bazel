@@ -4,6 +4,7 @@ go_library(
     name = "ingest",
     srcs = [
         "bay_area_mains.go",
+        "cdec_live.go",
         "dwr_aqueducts.go",
         "dww_ear_safer.go",
         "env_military.go",
@@ -12,7 +13,9 @@ go_library(
         "reservoirs.go",
         "sabl.go",
         "sdwis.go",
+        "sdwis_bulk.go",
         "sf_water_mains.go",
+        "sgma_and_legal.go",
     ],
     importpath = "github.com/llarco/water-sources/pkg/ingest",
     visibility = ["//visibility:public"],

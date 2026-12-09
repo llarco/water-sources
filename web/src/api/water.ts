@@ -74,6 +74,11 @@ export function fetchWaterMains(
   return fetchJSON<GeoJSONCollection>(apiUrl(`api/mains?${params.toString()}`));
 }
 
+export function vectorTileTemplate(layer: string): string {
+  const base = new URL(apiUrl(`api/tiles/${encodeURIComponent(layer)}/`), window.location.href).href;
+  return `${base}{z}/{x}/{y}.mvt`;
+}
+
 export function triggerIngest(): Promise<{ status: string }> {
   return fetchJSON<{ status: string }>(apiUrl("api/ingest"), { method: "POST" });
 }

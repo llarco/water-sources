@@ -39,6 +39,9 @@ type Server struct {
 	lookupCache  *ttlPayloadCache
 	suggestCache *ttlPayloadCache
 
+	lookupLimiter  *ipRateLimiter
+	suggestLimiter *ipRateLimiter
+
 	httpRequests  atomic.Int64
 	lookupQueries atomic.Int64
 }
@@ -53,6 +56,8 @@ func New(pool *pgxpool.Pool, ingestor *ingest.Runner, staticDir string, ingestCo
 		ingestCounties: ingestCounties,
 		lookupCache:    newTTLPayloadCache(512),
 		suggestCache:   newTTLPayloadCache(256),
+		lookupLimiter:  newIPRateLimiter(30, 12),
+		suggestLimiter: newIPRateLimiter(60, 20),
 	}
 }
 
@@ -95,6 +100,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/system/{pwsid}", s.handleSystem)
 	mux.HandleFunc("GET /api/suggest", s.handleSuggest)
 	mux.HandleFunc("GET /api/mains", s.handleWaterMains)
+	mux.HandleFunc("GET /api/tiles/{layer}/{z}/{x}/{y}", s.handleVectorTile)
 	mux.HandleFunc("POST /api/ingest", s.handleTriggerIngest)
 	mux.HandleFunc("/", s.handleSPA)
 
@@ -317,6 +323,16 @@ func (s *Server) buildOverviewResponse(ctx context.Context) OverviewResponse {
 
 	var wg sync.WaitGroup
 
+	var liveBySlug map[string]LiveStationReading
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		res, snow, m := s.loadLiveCDECReadings(ctx)
+		resp.LiveReservoirs = res
+		resp.Snowpack = snow
+		liveBySlug = m
+	}()
+
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
@@ -475,6 +491,26 @@ func (s *Server) buildOverviewResponse(ctx context.Context) OverviewResponse {
 	}()
 
 	wg.Wait()
+	// Attach live CDEC reservoir storage (% capacity, AF, obsDate) onto matching reservoir map features.
+	if len(liveBySlug) > 0 {
+		for i := range resp.WaterFeatures.Features {
+			props := resp.WaterFeatures.Features[i].Properties
+			if slug, ok := props["slug"].(string); ok {
+				if live, exists := liveBySlug[slug]; exists {
+					if live.StorageAF != nil {
+						props["liveStorageAf"] = *live.StorageAF
+					}
+					if live.PctCapacity != nil {
+						props["livePctCapacity"] = *live.PctCapacity
+					}
+					if live.ObsDate != "" {
+						props["liveObsDate"] = live.ObsDate
+					}
+					props["cdecStationId"] = live.StationID
+				}
+			}
+		}
+	}
 	return resp
 }
 
@@ -522,6 +558,11 @@ func (s *Server) handleOverview(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleLookup(w http.ResponseWriter, r *http.Request) {
+	if !s.lookupLimiter.allow(clientIP(r)) {
+		w.Header().Set("Retry-After", "10")
+		writeError(w, http.StatusTooManyRequests, "rate limit exceeded — please wait a few seconds before searching again")
+		return
+	}
 	s.lookupQueries.Add(1)
 	ctx := r.Context()
 
@@ -567,7 +608,7 @@ func (s *Server) handleLookup(w http.ResponseWriter, r *http.Request) {
 		label := address
 		geocoderName := "Map Pin"
 		if label == "" {
-			if rev := s.geocoder.ReverseGeocode(ctx, lat, lon); rev != "" {
+			if rev := s.reverseGeocodeCached(ctx, lat, lon); rev != "" {
 				label = rev
 				geocoderName = "GPS / Reverse Geocode"
 			} else {
@@ -587,7 +628,7 @@ func (s *Server) handleLookup(w http.ResponseWriter, r *http.Request) {
 			serveCachedJSON(w, r, cached, "public, max-age=120")
 			return
 		}
-		res, err := s.geocoder.Geocode(ctx, address)
+		res, err := s.geocodeCached(ctx, address)
 		if err != nil {
 			writeError(w, http.StatusBadRequest, err.Error())
 			return
@@ -639,6 +680,11 @@ func (s *Server) handleSystem(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleSuggest(w http.ResponseWriter, r *http.Request) {
+	if !s.suggestLimiter.allow(clientIP(r)) {
+		w.Header().Set("Retry-After", "5")
+		writeError(w, http.StatusTooManyRequests, "rate limit exceeded")
+		return
+	}
 	q := strings.TrimSpace(r.URL.Query().Get("q"))
 	if len(q) < 3 {
 		writeJSON(w, http.StatusOK, map[string]any{"suggestions": []any{}, "systems": []any{}})
@@ -761,6 +807,10 @@ func (s *Server) handleWaterMains(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleTriggerIngest(w http.ResponseWriter, r *http.Request) {
+	if !s.isIngestAuthorized(r) {
+		writeError(w, http.StatusUnauthorized, "unauthorized: ingest requires admin bearer token or internal cluster access")
+		return
+	}
 	only := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("only")))
 	if only == "aqueducts" {
 		n, err := s.ingestor.RunAqueductsOnly(r.Context())
@@ -828,6 +878,34 @@ func (s *Server) handleTriggerIngest(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]any{
 			"status":     "completed",
 			"reservoirs": n,
+		})
+		return
+	}
+	if only == "cdec" {
+		n, err := s.ingestor.RunCDECOnly(r.Context())
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		s.InvalidateCaches()
+		go s.WarmCache(context.Background())
+		writeJSON(w, http.StatusOK, map[string]any{
+			"status":       "completed",
+			"cdecStations": n,
+		})
+		return
+	}
+	if only == "enrichment" {
+		res, err := s.ingestor.RunEnrichmentRefresh(r.Context())
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		s.InvalidateCaches()
+		go s.WarmCache(context.Background())
+		writeJSON(w, http.StatusOK, map[string]any{
+			"status": "completed",
+			"result": res,
 		})
 		return
 	}

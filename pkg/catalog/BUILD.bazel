@@ -6,6 +6,7 @@ go_library(
         "bay_area_infra.go",
         "norcal_metros.go",
         "regions.go",
+        "sierra_rivers_and_legal.go",
     ],
     importpath = "github.com/llarco/water-sources/pkg/catalog",
     visibility = ["//visibility:public"],

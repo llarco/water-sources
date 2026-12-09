@@ -162,8 +162,20 @@ func (r *Runner) ingestDWW(ctx context.Context, counties []string) (int, error) 
 	return count, nil
 }
 
-// ingestEAR streams SWRCB Electronic Annual Report (EAR) 2022 water production CSV
-// and aggregates annual volume & supply-mix percentages for all loaded water_systems.
+var earMultiYearURLs = []struct {
+	Year int
+	URL  string
+}{
+	{2015, "https://publish.data.ca.gov/dataset/f4d572d2-252b-4019-8820-e0782f132508/resource/c2e00395-3a29-4d61-a3fc-5bc1c54500c7/download/2015-produced-ear.csv"},
+	{2017, "https://publish.data.ca.gov/dataset/f4d572d2-252b-4019-8820-e0782f132508/resource/2102d23a-8eed-4ea8-b8f0-a1499ec24bc9/download/2017-produced-ear.csv"},
+	{2019, "https://publish.data.ca.gov/dataset/f4d572d2-252b-4019-8820-e0782f132508/resource/4e544c30-42e0-41f5-9341-adab94c1a0c2/download/2019-produced-ear.csv"},
+	{2020, "https://publish.data.ca.gov/dataset/f4d572d2-252b-4019-8820-e0782f132508/resource/2a1b28fc-9fbb-4268-9c5b-e157cd4837ca/download/2020-produced-ear.csv"},
+	{2021, "https://publish.data.ca.gov/dataset/f4d572d2-252b-4019-8820-e0782f132508/resource/296a3a40-efc7-4e93-b983-2a5e1c8cb479/download/2021-produced-ear.csv"},
+	{2022, "https://publish.data.ca.gov/dataset/f4d572d2-252b-4019-8820-e0782f132508/resource/37d0bcd4-8ccc-41f3-ba80-49940e219fe8/download/2022-produced-ear.csv"},
+}
+
+// ingestEAR streams multi-year SWRCB Electronic Annual Report (EAR) water production CSVs
+// (2015–2022 drought & wet years) and aggregates annual volume & supply-mix percentages.
 func (r *Runner) ingestEAR(ctx context.Context) (int, error) {
 	// Fetch set of known PWSIDs so we only keep relevant systems.
 	rows, err := r.pool.Query(ctx, `SELECT pwsid FROM water_systems`)
@@ -182,37 +194,6 @@ func (r *Runner) ingestEAR(ctx context.Context) (int, error) {
 		return 0, nil
 	}
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, ear2022ProducedURL, nil)
-	if err != nil {
-		return 0, err
-	}
-	req.Header.Set("User-Agent", "water-sources-ingestor/1.0")
-	resp, err := r.client.Do(req)
-	if err != nil {
-		return 0, err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return 0, fmt.Errorf("EAR CSV HTTP %d", resp.StatusCode)
-	}
-
-	cr := csv.NewReader(resp.Body)
-	cr.FieldsPerRecord = -1
-	headers, err := cr.Read()
-	if err != nil {
-		return 0, err
-	}
-	idx := make(map[string]int, len(headers))
-	for i, h := range headers {
-		idx[cleanHeader(h)] = i
-	}
-	get := func(row []string, name string) string {
-		if i, ok := idx[name]; ok && i < len(row) {
-			return strings.TrimSpace(row[i])
-		}
-		return ""
-	}
-
 	type aggKey struct {
 		pwsid    string
 		year     int
@@ -226,43 +207,76 @@ func (r *Runner) ingestEAR(ctx context.Context) (int, error) {
 	aggs := map[aggKey]*aggVal{}
 	earURLs := map[string]string{}
 
-	for {
-		row, err := cr.Read()
-		if err == io.EOF {
-			break
-		}
+	for _, src := range earMultiYearURLs {
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, src.URL, nil)
 		if err != nil {
 			continue
 		}
-		pwsid := get(row, "PWSID")
-		if !known[pwsid] {
+		req.Header.Set("User-Agent", "water-sources-ingestor/1.0")
+		resp, err := r.client.Do(req)
+		if err != nil {
 			continue
 		}
-		if u := get(row, "EAR URL"); u != "" {
-			earURLs[pwsid] = u
-		}
-		typeCode := get(row, "TypeCode")
-		// Exclude sold-out water from supply mix so percentages sum to 100% of water supplied.
-		if typeCode == "" || strings.Contains(strings.ToUpper(typeCode), "SOLD") {
+		if resp.StatusCode != http.StatusOK {
+			_ = resp.Body.Close()
 			continue
 		}
-		year := parseIntLoose(get(row, "Year"))
-		if year == 0 {
-			year = 2022
-		}
-		af := parseFloatLoose(get(row, "CALCULATED Quantity in AF"))
-		gal := parseFloatLoose(get(row, "CALCULATED Quantity in Gallons"))
-		if af <= 0 && gal <= 0 {
+		cr := csv.NewReader(resp.Body)
+		cr.FieldsPerRecord = -1
+		headers, err := cr.Read()
+		if err != nil {
+			_ = resp.Body.Close()
 			continue
 		}
-		k := aggKey{pwsid: pwsid, year: year, typeCode: typeCode}
-		v, ok := aggs[k]
-		if !ok {
-			v = &aggVal{typeName: get(row, "TypeName")}
-			aggs[k] = v
+		idx := make(map[string]int, len(headers))
+		for i, h := range headers {
+			idx[cleanHeader(h)] = i
 		}
-		v.af += af
-		v.gallons += gal
+		get := func(row []string, name string) string {
+			if i, ok := idx[name]; ok && i < len(row) {
+				return strings.TrimSpace(row[i])
+			}
+			return ""
+		}
+
+		for {
+			row, err := cr.Read()
+			if err == io.EOF {
+				break
+			}
+			if err != nil {
+				continue
+			}
+			pwsid := get(row, "PWSID")
+			if !known[pwsid] {
+				continue
+			}
+			if u := get(row, "EAR URL"); u != "" {
+				earURLs[pwsid] = u
+			}
+			typeCode := get(row, "TypeCode")
+			if typeCode == "" || strings.Contains(strings.ToUpper(typeCode), "SOLD") {
+				continue
+			}
+			year := parseIntLoose(get(row, "Year"))
+			if year == 0 {
+				year = src.Year
+			}
+			af := parseFloatLoose(get(row, "CALCULATED Quantity in AF"))
+			gal := parseFloatLoose(get(row, "CALCULATED Quantity in Gallons"))
+			if af <= 0 && gal <= 0 {
+				continue
+			}
+			k := aggKey{pwsid: pwsid, year: year, typeCode: typeCode}
+			v, ok := aggs[k]
+			if !ok {
+				v = &aggVal{typeName: get(row, "TypeName")}
+				aggs[k] = v
+			}
+			v.af += af
+			v.gallons += gal
+		}
+		_ = resp.Body.Close()
 	}
 
 	// Compute per-(pwsid, year) totals for share percentages.
@@ -379,6 +393,23 @@ func (r *Runner) ingestSAFER(ctx context.Context) (int, error) {
 	if pwsCol < 0 || statusCol < 0 {
 		return 0, fmt.Errorf("unexpected SAFER CSV columns")
 	}
+	wqCol := findCol("WATER_QUALITY_RISK_LEVEL")
+	affCol := findCol("AFFORDABILITY_RISK_LEVEL")
+	accCol := findCol("ASSESSIBILITY_RISK_LEVEL", "ACCESSIBILITY_RISK_LEVEL")
+	tmfCol := findCol("TMF_CAPACITY_RISK_LEVEL")
+	droughtCol := findCol("DWR_DROUGHT_AND_WATER_SHORTAGE_RISK_ASSESSMENT_PERCENTILE_RISK_LEVEL")
+	overdraftCol := findCol("CRITICALLY_OVERDRAFTED_GROUNDWATER_BASIN_RISK_LEVEL")
+	econCol := findCol("SERVICE_AREA_ECONOMIC_STATUS")
+	cesCol := findCol("CALENVIRO_SCREEN_SCORE")
+	mclCol := findCol("PRIMARY_MCL_VIOLATION")
+	cecCol := findCol("CONSTITUENTS_OF_EMERGING_CONCERN_RISK_LEVEL")
+
+	colVal := func(row []string, c int) string {
+		if c >= 0 && c < len(row) {
+			return strings.TrimSpace(row[c])
+		}
+		return ""
+	}
 
 	updated := 0
 	for {
@@ -394,7 +425,31 @@ func (r *Runner) ingestSAFER(ctx context.Context) (int, error) {
 		if pwsid == "" || status == "" {
 			continue
 		}
-		tag, err := r.pool.Exec(ctx, `UPDATE water_systems SET safer_status = $2 WHERE pwsid = $1`, pwsid, status)
+		var cesPtr *float64
+		if rawCES := colVal(row, cesCol); rawCES != "" {
+			if f, err := strconv.ParseFloat(rawCES, 64); err == nil {
+				cesPtr = &f
+			}
+		}
+		tag, err := r.pool.Exec(ctx, `
+			UPDATE water_systems SET
+				safer_status = $2,
+				water_quality_risk = $3,
+				affordability_risk = $4,
+				accessibility_risk = $5,
+				tmf_risk = $6,
+				drought_risk = $7,
+				overdrafted_basin_risk = $8,
+				economic_status = $9,
+				calenviroscreen_score = $10,
+				primary_mcl_violation = $11,
+				cec_risk = $12
+			WHERE pwsid = $1
+		`, pwsid, status,
+			colVal(row, wqCol), colVal(row, affCol), colVal(row, accCol),
+			colVal(row, tmfCol), colVal(row, droughtCol), colVal(row, overdraftCol),
+			colVal(row, econCol), cesPtr, colVal(row, mclCol), colVal(row, cecCol),
+		)
 		if err == nil && tag.RowsAffected() > 0 {
 			updated++
 		}

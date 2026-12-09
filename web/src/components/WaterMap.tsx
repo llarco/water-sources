@@ -1,6 +1,6 @@
 import React, { useEffect, useRef } from "react";
 import maplibregl, { type StyleSpecification } from "maplibre-gl";
-import { fetchWaterMains } from "../api/water";
+import { vectorTileTemplate } from "../api/water";
 import type {
   BasemapId,
   GeoJSONCollection,
@@ -205,11 +205,17 @@ export const WaterMap: React.FC<WaterMapProps> = ({
     setSrc("background-canals", bgCanalsFC);
     setSrc("aqueducts", aqueductsFC);
     setSrc("water-features", featuresFC);
-    if (!vis.waterMains) {
-      setSrc("water-mains", EMPTY_FC);
-    } else {
-      refreshMainsRef.current?.();
-    }
+
+    // Toggle PostGIS Binary MVT Vector Tile layers cleanly
+    const setVis = (layerId: string, visible: boolean) => {
+      if (map.getLayer(layerId)) {
+        map.setLayoutProperty(layerId, "visibility", visible ? "visible" : "none");
+      }
+    };
+    setVis("water-mains-local", vis.waterMains);
+    setVis("water-mains-feeder", vis.waterMains);
+    setVis("gw-basins-fill", vis.groundwaterBasins);
+    setVis("gw-basins-line", vis.groundwaterBasins);
 
     // Environmental / Military Cleanup Sites (EPA Superfund NPL, USACE FUDS, DTSC EnviroStor, EPA DoD PFAS)
     const envRaw = vis.environmentalSites
@@ -325,6 +331,54 @@ export const WaterMap: React.FC<WaterMapProps> = ({
           0.95,
           0.45,
         ],
+      },
+    });
+
+    // 1a. CA DWR Bulletin 118 / SGMA Groundwater Basins (PostGIS ST_AsMVT binary vector tiles)
+    map.addSource("groundwater-basins-mvt", {
+      type: "vector",
+      tiles: [vectorTileTemplate("groundwater_basins")],
+      minzoom: 5,
+      maxzoom: 14,
+    });
+    map.addLayer({
+      id: "gw-basins-fill",
+      type: "fill",
+      source: "groundwater-basins-mvt",
+      "source-layer": "groundwater_basins",
+      paint: {
+        "fill-color": [
+          "case",
+          ["==", ["get", "criticallyOverdrafted"], true],
+          "#f43f5e",
+          ["==", ["get", "isAdjudicated"], true],
+          "#a855f7",
+          ["==", ["get", "sgmaPriority"], "High"],
+          "#f59e0b",
+          "#14b8a6",
+        ],
+        "fill-opacity": 0.11,
+      },
+    });
+    map.addLayer({
+      id: "gw-basins-line",
+      type: "line",
+      source: "groundwater-basins-mvt",
+      "source-layer": "groundwater_basins",
+      paint: {
+        "line-color": [
+          "case",
+          ["==", ["get", "criticallyOverdrafted"], true],
+          "#fb7185",
+          ["==", ["get", "isAdjudicated"], true],
+          "#c084fc",
+          ["==", ["get", "sgmaPriority"], "High"],
+          "#fbbf24",
+          "#2dd4bf",
+        ],
+        "line-width": 1.3,
+        "line-dasharray": [4, 3],
+        "line-opacity": 0.55,
       },
     });
 
@@ -474,25 +528,32 @@ export const WaterMap: React.FC<WaterMapProps> = ({
       },
     });
 
-    // 2b. Permit-Verified Street Water Mains (SF DataSF Street-Use Permits + SF Street Centerlines)
-    map.addSource("water-mains", { type: "geojson", data: EMPTY_FC as unknown as GeoJSON.GeoJSON });
+    // 2b. Permit-Verified & Agency GIS Street Water Mains (PostGIS ST_AsMVT binary vector tiles)
+    map.addSource("water-mains-mvt", {
+      type: "vector",
+      tiles: [vectorTileTemplate("water_mains")],
+      minzoom: 11,
+      maxzoom: 15,
+    });
     map.addLayer({
       id: "water-mains-local",
       type: "line",
-      source: "water-mains",
+      source: "water-mains-mvt",
+      "source-layer": "water_mains",
       filter: ["!=", ["get", "isFeeder"], true],
-      minzoom: 12.5,
+      minzoom: 13,
       layout: { "line-cap": "round", "line-join": "round" },
       paint: {
         "line-color": "#38bdf8",
-        "line-width": ["interpolate", ["linear"], ["zoom"], 12.5, 1.1, 15, 2.2],
+        "line-width": ["interpolate", ["linear"], ["zoom"], 13, 1.1, 15, 2.2],
         "line-opacity": 0.62,
       },
     });
     map.addLayer({
       id: "water-mains-feeder",
       type: "line",
-      source: "water-mains",
+      source: "water-mains-mvt",
+      "source-layer": "water_mains",
       filter: ["==", ["get", "isFeeder"], true],
       minzoom: 11.2,
       layout: { "line-cap": "round", "line-join": "round" },
@@ -791,42 +852,8 @@ export const WaterMap: React.FC<WaterMapProps> = ({
       });
     }
 
-    // Viewport-driven street water mains loader across covered SWRCB Northern CA regions
-    let mainsTimer: number | null = null;
-    const refreshViewportMains = () => {
-      if (mainsTimer) window.clearTimeout(mainsTimer);
-      mainsTimer = window.setTimeout(async () => {
-        const src = map.getSource("water-mains") as maplibregl.GeoJSONSource | undefined;
-        if (!src) return;
-        const z = map.getZoom();
-        if (!dataRef.current.layers.waterMains || z < 11.2) {
-          src.setData(EMPTY_FC as unknown as GeoJSON.GeoJSON);
-          return;
-        }
-        const b = map.getBounds();
-        // Query whenever viewport intersects the 18-county Northern & Central CA bounding box
-        if (b.getEast() < -123.6 || b.getWest() > -119.85 || b.getNorth() < 35.75 || b.getSouth() > 39.4) {
-          src.setData(EMPTY_FC as unknown as GeoJSON.GeoJSON);
-          return;
-        }
-        try {
-          const fc = await fetchWaterMains(
-            [b.getWest(), b.getSouth(), b.getEast(), b.getNorth()],
-            z,
-          );
-          if (dataRef.current.layers.waterMains && map.getSource("water-mains")) {
-            (map.getSource("water-mains") as maplibregl.GeoJSONSource).setData(
-              fc as unknown as GeoJSON.GeoJSON,
-            );
-          }
-        } catch {
-          // ignore transient viewport fetch error
-        }
-      }, 240);
-    };
-    refreshMainsRef.current = refreshViewportMains;
-    map.on("moveend", refreshViewportMains);
-    refreshViewportMains();
+    // Water mains & groundwater basins are now served natively via PostGIS ST_AsMVT vector tiles.
+    refreshMainsRef.current = null;
 
     // Click handlers (priority: water-feature -> env-points -> pfas -> aqueduct -> water-main -> env-poly -> boundary)
     map.on("click", (e) => {
@@ -843,6 +870,10 @@ export const WaterMap: React.FC<WaterMapProps> = ({
           capacityAf: Number(p.capacityAf ?? 0),
           capacityMgd: Number(p.capacityMgd ?? 0),
           elevationFt: Number(p.elevationFt ?? 0),
+          liveStorageAf: p.liveStorageAf !== undefined ? Number(p.liveStorageAf) : undefined,
+          livePctCapacity: p.livePctCapacity !== undefined ? Number(p.livePctCapacity) : undefined,
+          liveObsDate: p.liveObsDate ? String(p.liveObsDate) : undefined,
+          cdecStationId: p.cdecStationId ? String(p.cdecStationId) : undefined,
           lat: Number(p.lat ?? 0),
           lon: Number(p.lon ?? 0),
           description: String(p.description ?? ""),

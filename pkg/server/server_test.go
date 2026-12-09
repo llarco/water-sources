@@ -104,3 +104,44 @@ func TestGzipMiddlewareCompressesAndDoesNotDoubleCompress(t *testing.T) {
 		}
 	}
 }
+
+func TestIPRateLimiter(t *testing.T) {
+	lim := newIPRateLimiter(60, 2)
+	if !lim.allow("203.0.113.10") || !lim.allow("203.0.113.10") {
+		t.Fatalf("expected first 2 burst requests to pass")
+	}
+	if lim.allow("203.0.113.10") {
+		t.Fatalf("expected 3rd immediate request to be rate-limited")
+	}
+	if !lim.allow("203.0.113.11") {
+		t.Fatalf("expected separate IP bucket to pass")
+	}
+}
+
+func TestIngestAuthDefaultPrivateOnlyAndBearerToken(t *testing.T) {
+	s := &Server{}
+	t.Setenv("INGEST_ADMIN_TOKEN", "")
+
+	localReq := httptest.NewRequest(http.MethodPost, "/api/ingest", nil)
+	localReq.RemoteAddr = "127.0.0.1:45678"
+	if !s.isIngestAuthorized(localReq) {
+		t.Fatalf("expected loopback request to be allowed when no admin token set")
+	}
+
+	pubReq := httptest.NewRequest(http.MethodPost, "/api/ingest", nil)
+	pubReq.RemoteAddr = "10.0.0.5:1234"
+	pubReq.Header.Set("X-Forwarded-For", "198.51.100.42")
+	if s.isIngestAuthorized(pubReq) {
+		t.Fatalf("expected public X-Forwarded-For IP to be rejected")
+	}
+
+	t.Setenv("INGEST_ADMIN_TOKEN", "super-secret-token")
+	if s.isIngestAuthorized(localReq) {
+		t.Fatalf("expected missing Bearer token to be rejected when INGEST_ADMIN_TOKEN is set")
+	}
+	authed := httptest.NewRequest(http.MethodPost, "/api/ingest", nil)
+	authed.Header.Set("Authorization", "Bearer super-secret-token")
+	if !s.isIngestAuthorized(authed) {
+		t.Fatalf("expected valid Bearer token to be authorized")
+	}
+}

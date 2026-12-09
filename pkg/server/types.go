@@ -115,6 +115,68 @@ type RegionSummary struct {
 	EnvironmentalSites int      `json:"environmentalSites"`
 }
 
+type SAFERRiskProfile struct {
+	WaterQualityRisk     string   `json:"waterQualityRisk,omitempty"`
+	AffordabilityRisk    string   `json:"affordabilityRisk,omitempty"`
+	AccessibilityRisk    string   `json:"accessibilityRisk,omitempty"`
+	TMFRisk              string   `json:"tmfRisk,omitempty"`
+	DroughtRisk          string   `json:"droughtRisk,omitempty"`
+	OverdraftedBasinRisk string   `json:"overdraftedBasinRisk,omitempty"`
+	EconomicStatus       string   `json:"economicStatus,omitempty"`
+	CalEnviroScreenScore *float64 `json:"calEnviroScreenScore,omitempty"`
+	PrimaryMCLViolation  string   `json:"primaryMclViolation,omitempty"`
+	CECRisk              string   `json:"cecRisk,omitempty"`
+}
+
+type WaterQualitySample struct {
+	AnalyteCode string   `json:"analyteCode"`
+	AnalyteName string   `json:"analyteName"`
+	ResultValue *float64 `json:"resultValue,omitempty"`
+	ResultText  string   `json:"resultText,omitempty"`
+	Unit        string   `json:"unit,omitempty"`
+	MCLValue    *float64 `json:"mclValue,omitempty"`
+	PHGValue    *float64 `json:"phgValue,omitempty"`
+	ExceedsMCL  bool     `json:"exceedsMcl"`
+	ExceedsPHG  bool     `json:"exceedsPhg"`
+	SampleDate  string   `json:"sampleDate,omitempty"`
+	Source      string   `json:"source,omitempty"`
+}
+
+type LiveStationReading struct {
+	StationID   string   `json:"stationId"`
+	FeatureSlug string   `json:"featureSlug,omitempty"`
+	StationName string   `json:"stationName"`
+	Kind        string   `json:"kind"` // reservoir | snowpack
+	StorageAF   *float64 `json:"storageAf,omitempty"`
+	CapacityAF  *float64 `json:"capacityAf,omitempty"`
+	PctCapacity *float64 `json:"pctCapacity,omitempty"`
+	SWEInches   *float64 `json:"sweInches,omitempty"`
+	ObsDate     string   `json:"obsDate,omitempty"`
+}
+
+type GroundwaterBasinInfo struct {
+	BasinNumber           string `json:"basinNumber"`
+	BasinName             string `json:"basinName"`
+	SubbasinName          string `json:"subbasinName,omitempty"`
+	SGMAPriority          string `json:"sgmaPriority,omitempty"`
+	CriticallyOverdrafted bool   `json:"criticallyOverdrafted"`
+	IsAdjudicated         bool   `json:"isAdjudicated"`
+	LegalNotes            string `json:"legalNotes,omitempty"`
+}
+
+type LegalWaterRecord struct {
+	RecordKey    string  `json:"recordKey"`
+	Category     string  `json:"category"` // water_right | court_order | swrcb_order | ferc_relicensing | superfund_rod | academic_study
+	Title        string  `json:"title"`
+	Authority    string  `json:"authority"`
+	Year         string  `json:"year,omitempty"`
+	Citation     string  `json:"citation,omitempty"`
+	Summary      string  `json:"summary"`
+	URL          string  `json:"url,omitempty"`
+	PriorityDate string  `json:"priorityDate,omitempty"`
+	FaceValueAF  float64 `json:"faceValueAf,omitempty"`
+}
+
 type WaterSystemDetail struct {
 	PWSID                   string            `json:"pwsid"`
 	Name                    string            `json:"name"`
@@ -143,12 +205,14 @@ type WaterSystemDetail struct {
 	WebsiteURL              string            `json:"websiteUrl"`
 	EARURL                  string            `json:"earUrl"`
 	DWWURL                  string            `json:"dwwUrl"`
-	Summary                 string            `json:"summary"`
-	Production              []ProductionSlice `json:"production"`
-	Facilities              []FacilityDetail  `json:"facilities"`
-	WholesaleLinks          []WholesaleEdge   `json:"wholesaleLinks"`
-	EmergencyInterties      []WholesaleEdge   `json:"emergencyInterties"`
-	Violations              []ViolationDetail `json:"violations"`
+	Summary                 string               `json:"summary"`
+	SAFERRisk               *SAFERRiskProfile    `json:"saferRisk,omitempty"`
+	QualitySamples          []WaterQualitySample `json:"qualitySamples,omitempty"`
+	Production              []ProductionSlice    `json:"production"`
+	Facilities              []FacilityDetail     `json:"facilities"`
+	WholesaleLinks          []WholesaleEdge      `json:"wholesaleLinks"`
+	EmergencyInterties      []WholesaleEdge      `json:"emergencyInterties"`
+	Violations              []ViolationDetail    `json:"violations"`
 }
 
 type NearbyEnvironmentalSite struct {
@@ -210,19 +274,23 @@ type LookupResponse struct {
 	PrimaryPWSID         string                `json:"primaryPwsid"`
 	OverlappingSystems   []BoundaryMatch       `json:"overlappingSystems"`
 	Systems              []WaterSystemDetail   `json:"systems"`
+	GroundwaterBasin     *GroundwaterBasinInfo `json:"groundwaterBasin,omitempty"`
+	LegalRecords         []LegalWaterRecord    `json:"legalRecords,omitempty"`
 	EnvironmentalContext *EnvironmentalContext `json:"environmentalContext,omitempty"`
 	MapLayers            MapLayers             `json:"mapLayers"`
 	Bounds               *[4]float64           `json:"bounds,omitempty"` // [minLon, minLat, maxLon, maxLat]
 }
 
 type OverviewResponse struct {
-	Aqueducts          GeoJSONCollection `json:"aqueducts"`
-	WaterFeatures      GeoJSONCollection `json:"waterFeatures"`
-	ServiceBoundaries  GeoJSONCollection `json:"serviceBoundaries"`
-	EnvironmentalSites GeoJSONCollection `json:"environmentalSites"`
-	PFASPoints         GeoJSONCollection `json:"pfasPoints"`
-	Regions            []RegionSummary   `json:"regions"`
-	Stats              StatusCounts      `json:"stats"`
+	Aqueducts          GeoJSONCollection    `json:"aqueducts"`
+	WaterFeatures      GeoJSONCollection    `json:"waterFeatures"`
+	ServiceBoundaries  GeoJSONCollection    `json:"serviceBoundaries"`
+	EnvironmentalSites GeoJSONCollection    `json:"environmentalSites"`
+	PFASPoints         GeoJSONCollection    `json:"pfasPoints"`
+	LiveReservoirs     []LiveStationReading `json:"liveReservoirs,omitempty"`
+	Snowpack           []LiveStationReading `json:"snowpack,omitempty"`
+	Regions            []RegionSummary      `json:"regions"`
+	Stats              StatusCounts         `json:"stats"`
 }
 
 type StatusCounts struct {

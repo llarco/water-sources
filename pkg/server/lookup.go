@@ -360,9 +360,80 @@ func (s *Server) buildLookupResponse(ctx context.Context, q QueryLocation, prima
 		fRows.Close()
 	}
 
+	// Attach live CDEC reservoir storage onto matched reservoir features
+	_, _, liveBySlug := s.loadLiveCDECReadings(ctx)
+	if len(liveBySlug) > 0 {
+		for i := range layers.WaterFeatures.Features {
+			props := layers.WaterFeatures.Features[i].Properties
+			if slug, ok := props["slug"].(string); ok {
+				if live, exists := liveBySlug[slug]; exists {
+					if live.StorageAF != nil {
+						props["liveStorageAf"] = *live.StorageAF
+					}
+					if live.PctCapacity != nil {
+						props["livePctCapacity"] = *live.PctCapacity
+					}
+					if live.ObsDate != "" {
+						props["liveObsDate"] = live.ObsDate
+					}
+					props["cdecStationId"] = live.StationID
+				}
+			}
+		}
+	}
+
 	// 4. Nearby EPA Superfund, DoD/Military cleanup sites & EPA UCMR PFAS drinking-water detections
 	envCtx, envGeo := s.loadEnvironmentalContext(ctx, q.Lat, q.Lon, orderedPWSIDs, systems)
 	layers.EnvironmentalSites = envGeo
+
+	// 5. Underlying CA DWR Bulletin 118 / SGMA Groundwater Basin (point-in-polygon)
+	var gwBasin *GroundwaterBasinInfo
+	var gb GroundwaterBasinInfo
+	if err := s.pool.QueryRow(ctx, `
+		SELECT basin_subbasin_number, basin_name, subbasin_name,
+			sgma_priority, critically_overdrafted, is_adjudicated, legal_notes
+		FROM groundwater_basins
+		WHERE ST_Intersects(geom, ST_SetSRID(ST_Point($1, $2), 4326))
+		LIMIT 1
+	`, q.Lon, q.Lat).Scan(&gb.BasinNumber, &gb.BasinName, &gb.SubbasinName,
+		&gb.SGMAPriority, &gb.CriticallyOverdrafted, &gb.IsAdjudicated, &gb.LegalNotes); err == nil {
+		gwBasin = &gb
+	}
+
+	// 6. Relevant Water Rights (eWRIMS), Court Adjudications, SWRCB Orders, FERC, Superfund RODs & Academic Studies
+	primaryRegion := ""
+	if len(systems) > 0 {
+		primaryRegion = systems[0].SWRCBRegionCode
+	}
+	legalRecords := []LegalWaterRecord{}
+	lRows, err := s.pool.Query(ctx, `
+		SELECT record_key, category, title, authority, year, citation, summary, url, priority_date, face_value_af
+		FROM legal_water_records
+		WHERE system_pwsids && $1::text[]
+		   OR ($2 <> '' AND $2 = ANY(region_codes))
+		ORDER BY
+			CASE WHEN system_pwsids && $1::text[] THEN 0 ELSE 1 END,
+			CASE category
+				WHEN 'water_right' THEN 0
+				WHEN 'court_order' THEN 1
+				WHEN 'swrcb_order' THEN 2
+				WHEN 'ferc_relicensing' THEN 3
+				WHEN 'superfund_rod' THEN 4
+				ELSE 5
+			END,
+			title
+		LIMIT 10
+	`, orderedPWSIDs, primaryRegion)
+	if err == nil {
+		for lRows.Next() {
+			var lr LegalWaterRecord
+			if lRows.Scan(&lr.RecordKey, &lr.Category, &lr.Title, &lr.Authority, &lr.Year,
+				&lr.Citation, &lr.Summary, &lr.URL, &lr.PriorityDate, &lr.FaceValueAF) == nil {
+				legalRecords = append(legalRecords, lr)
+			}
+		}
+		lRows.Close()
+	}
 
 	if overlapping == nil {
 		overlapping = []BoundaryMatch{}
@@ -373,6 +444,8 @@ func (s *Server) buildLookupResponse(ctx context.Context, q QueryLocation, prima
 		PrimaryPWSID:         primaryPWSID,
 		OverlappingSystems:   overlapping,
 		Systems:              systems,
+		GroundwaterBasin:     gwBasin,
+		LegalRecords:         legalRecords,
 		EnvironmentalContext: envCtx,
 		MapLayers:            layers,
 		Bounds:               bbox.bounds(),
@@ -411,12 +484,18 @@ func (s *Server) loadSystemDetail(ctx context.Context, pwsid string, depth int) 
 		sys.Role = "wholesaler"
 	}
 
+	var risk SAFERRiskProfile
 	err := s.pool.QueryRow(ctx, `
 		SELECT name, county, city, regulating_agency, federal_type, owner_type,
 			primary_source_code, primary_source_name, is_wholesaler,
 			population, service_connections, treatment_plant_class,
 			distribution_system_class, sanitary_survey_date, safer_status,
-			address, phone, email, ccr_url, website_url, ear_url, dww_url, summary
+			address, phone, email, ccr_url, website_url, ear_url, dww_url, summary,
+			COALESCE(water_quality_risk, ''), COALESCE(affordability_risk, ''),
+			COALESCE(accessibility_risk, ''), COALESCE(tmf_risk, ''),
+			COALESCE(drought_risk, ''), COALESCE(overdrafted_basin_risk, ''),
+			COALESCE(economic_status, ''), calenviroscreen_score,
+			COALESCE(primary_mcl_violation, ''), COALESCE(cec_risk, '')
 		FROM water_systems
 		WHERE pwsid = $1
 	`, pwsid).Scan(
@@ -425,13 +504,52 @@ func (s *Server) loadSystemDetail(ctx context.Context, pwsid string, depth int) 
 		&sys.Population, &sys.ServiceConnections, &sys.TreatmentPlantClass,
 		&sys.DistributionSystemClass, &sys.SanitarySurveyDate, &sys.SAFERStatus,
 		&sys.Address, &sys.Phone, &sys.Email, &sys.CCRURL, &sys.WebsiteURL, &sys.EARURL, &sys.DWWURL, &sys.Summary,
+		&risk.WaterQualityRisk, &risk.AffordabilityRisk, &risk.AccessibilityRisk, &risk.TMFRisk,
+		&risk.DroughtRisk, &risk.OverdraftedBasinRisk, &risk.EconomicStatus, &risk.CalEnviroScreenScore,
+		&risk.PrimaryMCLViolation, &risk.CECRisk,
 	)
 	if err != nil {
 		return nil, err
 	}
+	if risk.WaterQualityRisk != "" || risk.AffordabilityRisk != "" || risk.DroughtRisk != "" || risk.CalEnviroScreenScore != nil {
+		sys.SAFERRisk = &risk
+	}
 	if reg := catalog.RegionForCounty(sys.County); reg != nil {
 		sys.SWRCBRegionCode = reg.Code
 		sys.SWRCBRegionName = reg.DisplayName
+	}
+
+	// Measured tap water quality lab results (EPA LCR Lead/Copper + CCR regulated analytes vs CA MCL & OEHHA PHG)
+	sys.QualitySamples = []WaterQualitySample{}
+	qRows, err := s.pool.Query(ctx, `
+		SELECT analyte_code, analyte_name, result_value, result_text, unit,
+			mcl_value, phg_value, exceeds_mcl, exceeds_phg, sample_date, source
+		FROM water_quality_samples
+		WHERE pwsid = $1
+		ORDER BY
+			CASE analyte_code
+				WHEN 'DISINFECTANT' THEN 0
+				WHEN 'HARDNESS' THEN 1
+				WHEN 'PB90' THEN 2
+				WHEN 'CU90' THEN 3
+				WHEN 'ARSENIC' THEN 4
+				WHEN 'NITRATE' THEN 5
+				WHEN 'CR6' THEN 6
+				WHEN 'TTHM' THEN 7
+				WHEN 'HAA5' THEN 8
+				WHEN 'FLUORIDE' THEN 9
+				ELSE 10
+			END, analyte_name
+	`, pwsid)
+	if err == nil {
+		for qRows.Next() {
+			var qs WaterQualitySample
+			if qRows.Scan(&qs.AnalyteCode, &qs.AnalyteName, &qs.ResultValue, &qs.ResultText, &qs.Unit,
+				&qs.MCLValue, &qs.PHGValue, &qs.ExceedsMCL, &qs.ExceedsPHG, &qs.SampleDate, &qs.Source) == nil {
+				sys.QualitySamples = append(sys.QualitySamples, qs)
+			}
+		}
+		qRows.Close()
 	}
 
 	// Treatments grouped by facility_id
