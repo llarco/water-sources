@@ -418,6 +418,17 @@ func (r *Runner) ingestEBMUDEastBayProjects(ctx context.Context) (int, error) {
 }
 
 func (r *Runner) ingestBerkeleyEBMUDMains(ctx context.Context) (int, error) {
+	// Berkeley's older ArcGIS Enterprise MapServer crashes its GeoJSON encoder on a few
+	// multi-part rows, whereas standard Esri JSON (f=json) returns all 1,000-row pages cleanly.
+	type esriLineResp struct {
+		Features []struct {
+			Attributes map[string]any `json:"attributes"`
+			Geometry   struct {
+				Paths [][][]float64 `json:"paths"`
+			} `json:"geometry"`
+		} `json:"features"`
+	}
+
 	const pageSize = 1000
 	offset := 0
 	stored := 0
@@ -430,34 +441,58 @@ func (r *Runner) ingestBerkeleyEBMUDMains(ctx context.Context) (int, error) {
 		params.Set("geometryPrecision", "5")
 		params.Set("resultOffset", strconv.Itoa(offset))
 		params.Set("resultRecordCount", strconv.Itoa(pageSize))
-		params.Set("f", "geojson")
+		params.Set("f", "json")
 
-		fc, err := r.queryArcGISGeoJSON(ctx, berkeleyEBMUDMainsURL, params)
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, berkeleyEBMUDMainsURL+"?"+params.Encode(), nil)
 		if err != nil {
 			return stored, err
 		}
-		if len(fc.Features) == 0 {
+		req.Header.Set("User-Agent", "water-sources-ingestor/1.0")
+		resp, err := r.client.Do(req)
+		if err != nil {
+			return stored, err
+		}
+		body, err := io.ReadAll(resp.Body)
+		_ = resp.Body.Close()
+		if err != nil {
+			return stored, err
+		}
+		if resp.StatusCode != http.StatusOK {
+			return stored, fmt.Errorf("HTTP %d from Berkeley EBMUD", resp.StatusCode)
+		}
+		var er esriLineResp
+		if err := json.Unmarshal(body, &er); err != nil {
+			return stored, err
+		}
+		if len(er.Features) == 0 {
 			break
 		}
 
-		recs := make([]waterMainRecord, 0, len(fc.Features))
-		for _, f := range fc.Features {
-			if len(f.Geometry) == 0 || string(f.Geometry) == "null" {
+		recs := make([]waterMainRecord, 0, len(er.Features))
+		for _, f := range er.Features {
+			if len(f.Geometry.Paths) == 0 || len(f.Geometry.Paths[0]) < 2 {
 				continue
 			}
-			oid := propInt(f.Properties, "OBJECTID", "FACILITYID")
+			oid := propInt(f.Attributes, "OBJECTID", "FACILITYID")
 			if oid == 0 {
 				continue
 			}
-			street := propStr(f.Properties, "STREETNAME")
+			gjBytes, err := json.Marshal(map[string]any{
+				"type":        "MultiLineString",
+				"coordinates": f.Geometry.Paths,
+			})
+			if err != nil {
+				continue
+			}
+			street := propStr(f.Attributes, "STREETNAME")
 			if street == "" {
 				street = "Berkeley EBMUD Water Main"
 			}
-			diam := propInt(f.Properties, "NOMINALDIA")
-			mat := expandMaterialCode(propStr(f.Properties, "MATERIALTY"))
-			pz := propStr(f.Properties, "PRESSUREZO")
-			inst := epochMsToYear(f.Properties, "INSTALLATI")
-			ext := propStr(f.Properties, "PIPEEXTENS")
+			diam := propInt(f.Attributes, "NOMINALDIA")
+			mat := expandMaterialCode(propStr(f.Attributes, "MATERIALTY"))
+			pz := propStr(f.Attributes, "PRESSUREZO")
+			inst := epochMsToYear(f.Attributes, "INSTALLATI")
+			ext := propStr(f.Attributes, "PIPEEXTENS")
 			purpose := fmt.Sprintf("EBMUD Potable Water Main · Berkeley (Pressure Zone %s)", pz)
 			if pz == "" {
 				purpose = "EBMUD Potable Water Main · Berkeley"
@@ -474,11 +509,11 @@ func (r *Runner) ingestBerkeleyEBMUDMains(ctx context.Context) (int, error) {
 				Date:       inst,
 				Purpose:    purpose,
 				Source:     "City of Berkeley Public Works / EBMUD Water Mains GIS",
-				GeomJSON:   string(f.Geometry),
+				GeomJSON:   string(gjBytes),
 			})
 		}
 		stored += r.flushWaterMainsBatch(ctx, recs)
-		if len(fc.Features) < pageSize {
+		if len(er.Features) < pageSize {
 			break
 		}
 		offset += pageSize
