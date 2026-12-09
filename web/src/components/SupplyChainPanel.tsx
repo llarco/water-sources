@@ -1006,6 +1006,29 @@ export const SupplyChainPanel: React.FC<SupplyChainPanelProps> = ({
         )}
       </div>
 
+      {/* Water Supply Chain Cards (Primary utility first, followed by upstream wholesalers) */}
+      <div className="space-y-2">
+        {lookup.systems.map((sys, idx) => (
+          <React.Fragment key={sys.pwsid}>
+            {idx > 0 && (
+              <div className="flex flex-col items-center py-0.5">
+                <div className="flex items-center gap-1.5 rounded-full border border-violet-500/30 bg-violet-500/10 px-3 py-0.5 text-[10px] font-medium text-violet-200">
+                  <ArrowDown className="h-3 w-3 rotate-180 text-violet-400" />
+                  <span>
+                    Supplies wholesale water to {lookup.systems[idx - 1]?.name}
+                  </span>
+                </div>
+              </div>
+            )}
+            <SystemCard
+              system={sys}
+              onFlyTo={onFlyTo}
+              onSelectFeatureSlug={selectFeatureBySlug}
+            />
+          </React.Fragment>
+        ))}
+      </div>
+
       {/* Aqueducts feeding this address */}
       {lookup.mapLayers.aqueducts.features.length > 0 && (
         <div className="rounded-xl border border-sky-500/25 bg-sky-950/20 p-3">
@@ -1065,38 +1088,6 @@ export const SupplyChainPanel: React.FC<SupplyChainPanelProps> = ({
         </div>
       )}
 
-      {/* EPA Superfund, Military Cleanup & PFAS Context */}
-      {lookup.environmentalContext && (
-        <EnvironmentalContextCard
-          env={lookup.environmentalContext}
-          onFlyTo={onFlyTo}
-          onSelectItem={onSelectItem}
-        />
-      )}
-
-      {/* Water Supply Chain Cards */}
-      <div className="space-y-2">
-        {lookup.systems.map((sys, idx) => (
-          <React.Fragment key={sys.pwsid}>
-            {idx > 0 && (
-              <div className="flex flex-col items-center py-0.5">
-                <div className="flex items-center gap-1.5 rounded-full border border-violet-500/30 bg-violet-500/10 px-3 py-0.5 text-[10px] font-medium text-violet-200">
-                  <ArrowDown className="h-3 w-3 rotate-180 text-violet-400" />
-                  <span>
-                    Supplies wholesale water to {lookup.systems[idx - 1]?.name}
-                  </span>
-                </div>
-              </div>
-            )}
-            <SystemCard
-              system={sys}
-              onFlyTo={onFlyTo}
-              onSelectFeatureSlug={selectFeatureBySlug}
-            />
-          </React.Fragment>
-        ))}
-      </div>
-
       {/* Water Rights, SGMA Basin, Court Orders & Academic Research */}
       <LegalAndAcademicCard basin={lookup.groundwaterBasin} records={lookup.legalRecords} />
 
@@ -1128,6 +1119,15 @@ export const SupplyChainPanel: React.FC<SupplyChainPanelProps> = ({
             })}
           </div>
         </div>
+      )}
+
+      {/* EPA Superfund, Military Cleanup & PFAS Context */}
+      {lookup.environmentalContext && (
+        <EnvironmentalContextCard
+          env={lookup.environmentalContext}
+          onFlyTo={onFlyTo}
+          onSelectItem={onSelectItem}
+        />
       )}
     </div>
   );
