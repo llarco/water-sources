@@ -751,10 +751,11 @@ func (s *Server) handleSuggest(w http.ResponseWriter, r *http.Request) {
 	}
 	sysMatches := []sysMatch{}
 	var suggestions []geocode.Suggestion
+	suggestComplete := true
 	var suggestErr error
 
 	// Run fast local Postgres water-system lookup and external address autocomplete
-	// concurrently so total latency is bounded by the single fastest upstream (~150-250ms).
+	// concurrently so total latency is bounded by the single fastest upstream.
 	var wg sync.WaitGroup
 	wg.Add(1)
 	go func() {
@@ -789,7 +790,7 @@ func (s *Server) handleSuggest(w http.ResponseWriter, r *http.Request) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			suggestions, suggestErr = s.geocoder.Suggest(ctx, q)
+			suggestions, suggestComplete, suggestErr = s.geocoder.Suggest(ctx, q)
 		}()
 	}
 	wg.Wait()
@@ -804,8 +805,9 @@ func (s *Server) handleSuggest(w http.ResponseWriter, r *http.Request) {
 		"suggestions": suggestions,
 		"systems":     sysMatches,
 	}
-	// Cache successful lookups for 10 minutes (avoid caching transient upstream timeouts).
-	if suggestErr == nil || len(suggestions) > 0 {
+	// Only long-cache complete lookups so an occasional upstream timeout on one
+	// candidate never poisons the suggest cache with missing top matches.
+	if suggestErr == nil && suggestComplete {
 		if payload, err := buildCachedPayload(resp, 10*time.Minute); err == nil {
 			s.suggestCache.set(cacheKey, payload)
 			serveCachedJSON(w, r, payload, "public, max-age=120")

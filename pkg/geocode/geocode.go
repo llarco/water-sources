@@ -300,17 +300,20 @@ func (c *Client) geocodeNominatim(ctx context.Context, address string) (*Result,
 }
 
 // Suggest returns up to 5 Northern & Central California address/place suggestions
-// using ArcGIS World Geocoder's fast prefix-friendly suggest API (~100-250ms)
-// with a tight-timeout OpenStreetMap Nominatim fallback.
-func (c *Client) Suggest(ctx context.Context, query string) ([]Suggestion, error) {
+// using ArcGIS World Geocoder's fast prefix-friendly suggest API with a
+// tight-timeout OpenStreetMap Nominatim fallback. The returned complete flag is
+// false if any candidate coordinate lookup timed out (so callers avoid long-TTL
+// caching of partial results).
+func (c *Client) Suggest(ctx context.Context, query string) ([]Suggestion, bool, error) {
 	query = strings.TrimSpace(query)
 	if len(query) < 3 {
-		return nil, nil
+		return nil, true, nil
 	}
-	if out, err := c.suggestArcGIS(ctx, query); err == nil && len(out) > 0 {
-		return out, nil
+	if out, complete, err := c.suggestArcGIS(ctx, query); err == nil && len(out) > 0 {
+		return out, complete, nil
 	}
-	return c.suggestNominatim(ctx, query)
+	out, err := c.suggestNominatim(ctx, query)
+	return out, err == nil, err
 }
 
 func cleanArcGISLabel(raw string) string {
@@ -332,8 +335,8 @@ func baseSuggestKey(label string) string {
 	return strings.ToLower(s)
 }
 
-func (c *Client) suggestArcGIS(ctx context.Context, query string) ([]Suggestion, error) {
-	subCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+func (c *Client) suggestArcGIS(ctx context.Context, query string) ([]Suggestion, bool, error) {
+	subCtx, cancel := context.WithTimeout(ctx, 2500*time.Millisecond)
 	defer cancel()
 
 	params := url.Values{}
@@ -347,21 +350,21 @@ func (c *Client) suggestArcGIS(ctx context.Context, query string) ([]Suggestion,
 	req, err := http.NewRequestWithContext(subCtx, http.MethodGet,
 		"https://geocode.arcgis.com/arcgis/rest/services/World/GeocodeServer/suggest?"+params.Encode(), nil)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	req.Header.Set("User-Agent", "water-sources/1.0 (https://github.com/llarco/water-sources)")
 
 	resp, err := c.http.Do(req)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("arcgis suggest HTTP %d", resp.StatusCode)
+		return nil, false, fmt.Errorf("arcgis suggest HTTP %d", resp.StatusCode)
 	}
 	body, err := io.ReadAll(resp.Body)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	var parsed struct {
 		Suggestions []struct {
@@ -371,7 +374,7 @@ func (c *Client) suggestArcGIS(ctx context.Context, query string) ([]Suggestion,
 		} `json:"suggestions"`
 	}
 	if err := json.Unmarshal(body, &parsed); err != nil {
-		return nil, err
+		return nil, false, err
 	}
 
 	type rawCandidate struct {
@@ -404,17 +407,19 @@ func (c *Client) suggestArcGIS(ctx context.Context, query string) ([]Suggestion,
 		}
 	}
 	if len(cands) == 0 {
-		return nil, nil
+		return nil, true, nil
 	}
 
 	// Resolve real (lat, lon) coordinates in parallel (reusing in-memory coordCache
 	// across consecutive keystrokes) so the server can spatially filter to covered
 	// service boundaries and every suggestion carries exact coordinates.
-	resolveCtx, resolveCancel := context.WithTimeout(ctx, 900*time.Millisecond)
+	// Use a 2.2s budget so top candidates aren't dropped on occasional ArcGIS bursts.
+	resolveCtx, resolveCancel := context.WithTimeout(ctx, 2200*time.Millisecond)
 	defer resolveCancel()
 
 	resolved := make([]Suggestion, len(cands))
 	okFlags := make([]bool, len(cands))
+	failedFlags := make([]bool, len(cands))
 	var wg sync.WaitGroup
 	for i, cand := range cands {
 		if lat, lon, ok := c.getCachedCoord(cand.label); ok {
@@ -432,6 +437,7 @@ func (c *Client) suggestArcGIS(ctx context.Context, query string) ([]Suggestion,
 			defer wg.Done()
 			res, err := c.geocodeArcGIS(resolveCtx, rc.rawText, rc.magicKey)
 			if err != nil || res == nil || (res.Lat == 0 && res.Lon == 0) {
+				failedFlags[idx] = true
 				return
 			}
 			c.setCachedCoord(rc.label, res.Lat, res.Lon)
@@ -446,13 +452,20 @@ func (c *Client) suggestArcGIS(ctx context.Context, query string) ([]Suggestion,
 	}
 	wg.Wait()
 
+	complete := true
+	for _, f := range failedFlags {
+		if f {
+			complete = false
+			break
+		}
+	}
 	out := make([]Suggestion, 0, len(cands))
 	for i, ok := range okFlags {
 		if ok {
 			out = append(out, resolved[i])
 		}
 	}
-	return out, nil
+	return out, complete, nil
 }
 
 func (c *Client) suggestNominatim(ctx context.Context, query string) ([]Suggestion, error) {
