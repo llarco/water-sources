@@ -199,6 +199,7 @@ export interface WaterSystemDetail {
   saferRisk?: SAFERRiskProfile;
   qualitySamples?: WaterQualitySample[];
   production: ProductionSlice[];
+  productionHistory?: ProductionSlice[];
   facilities: FacilityDetail[];
   wholesaleLinks: WholesaleEdge[];
   emergencyInterties: WholesaleEdge[];

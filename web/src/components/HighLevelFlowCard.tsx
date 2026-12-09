@@ -183,36 +183,41 @@ export const HighLevelFlowCard: React.FC<HighLevelFlowCardProps> = ({
         </div>
       </div>
 
-      {/* Compact EAR Supply Mix Bar */}
-      {retailer && retailer.production.length > 0 && (
-        <div className="space-y-1">
-          <div className="flex h-2 w-full overflow-hidden rounded-full bg-slate-800">
-            {retailer.production.map((p) => (
-              <div
-                key={`${p.year}-${p.typeCode}`}
-                style={{ width: `${Math.max(p.sharePercent, 2)}%` }}
-                className={productionColor(p.typeCode, p.typeName)}
-              />
-            ))}
-          </div>
-          <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[10px] text-slate-300">
-            {retailer.production.map((p) => (
-              <span key={`${p.year}-${p.typeCode}`} className="inline-flex items-center gap-1">
-                <span className={`h-1.5 w-1.5 rounded-full ${productionColor(p.typeCode, p.typeName)}`} />
-                <span>
-                  {shortSourceLabel(p.typeCode, p.typeName)}{" "}
-                  <strong className="text-white">{p.sharePercent.toFixed(0)}%</strong>
+      {/* Compact EAR Supply Mix Bar (latest reported year only) */}
+      {retailer && retailer.production.length > 0 && (() => {
+        const latestYear = retailer.production[0].year;
+        const latestSlices = retailer.production.filter((p) => p.year === latestYear && p.sharePercent >= 0.5);
+        const slices = latestSlices.length > 0 ? latestSlices : retailer.production.filter((p) => p.year === latestYear);
+        return (
+          <div className="space-y-1">
+            <div className="flex h-2 w-full overflow-hidden rounded-full bg-slate-800">
+              {slices.map((p) => (
+                <div
+                  key={`${p.year}-${p.typeCode}`}
+                  style={{ width: `${Math.max(p.sharePercent, 2)}%` }}
+                  className={productionColor(p.typeCode, p.typeName)}
+                />
+              ))}
+            </div>
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[10px] text-slate-300">
+              {slices.map((p) => (
+                <span key={`${p.year}-${p.typeCode}`} className="inline-flex items-center gap-1">
+                  <span className={`h-1.5 w-1.5 rounded-full ${productionColor(p.typeCode, p.typeName)}`} />
+                  <span>
+                    {shortSourceLabel(p.typeCode, p.typeName)}{" "}
+                    <strong className="text-white">{p.sharePercent.toFixed(0)}%</strong>
+                  </span>
                 </span>
-              </span>
-            ))}
-            {wholesalers.length > 0 && (
-              <span className="ml-auto text-slate-400">
-                +{wholesalers.length} wholesaler{wholesalers.length > 1 ? "s" : ""}
-              </span>
-            )}
+              ))}
+              {wholesalers.length > 0 && (
+                <span className="ml-auto text-slate-400">
+                  +{wholesalers.length} wholesaler{wholesalers.length > 1 ? "s" : ""}
+                </span>
+              )}
+            </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
 
       {/* Expand CTA */}
       <button

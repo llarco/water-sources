@@ -209,6 +209,7 @@ type WaterSystemDetail struct {
 	SAFERRisk               *SAFERRiskProfile    `json:"saferRisk,omitempty"`
 	QualitySamples          []WaterQualitySample `json:"qualitySamples,omitempty"`
 	Production              []ProductionSlice    `json:"production"`
+	ProductionHistory       []ProductionSlice    `json:"productionHistory,omitempty"`
 	Facilities              []FacilityDetail     `json:"facilities"`
 	WholesaleLinks          []WholesaleEdge      `json:"wholesaleLinks"`
 	EmergencyInterties      []WholesaleEdge      `json:"emergencyInterties"`

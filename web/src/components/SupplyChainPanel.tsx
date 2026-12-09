@@ -422,16 +422,22 @@ const SystemCard: React.FC<{
 
       {/* SWRCB EAR Annual Supply Mix + Multi-Year Drought Trend */}
       {system.production.length > 0 && (() => {
-        const byYear = groupProductionByYear(system.production);
+        const historySource =
+          system.productionHistory && system.productionHistory.length > 0
+            ? system.productionHistory
+            : system.production;
+        const byYear = groupProductionByYear(historySource);
         const latest = byYear[0];
+        const latestVisible = latest.items.filter((p) => p.sharePercent >= 0.05);
+        const displayLatest = latestVisible.length > 0 ? latestVisible : latest.items;
         return (
           <div className="mt-3 rounded-xl border border-slate-800 bg-slate-950/50 p-2.5">
             <div className="flex items-center justify-between text-[10px] font-semibold uppercase tracking-wider text-slate-400">
               <span>SWRCB EAR Supply Mix ({latest.year})</span>
-              <span>{byYear.length > 1 ? `${byYear[byYear.length - 1].year}–${latest.year} Trend` : "Annual Reported"}</span>
+              <span>Annual Reported</span>
             </div>
             <div className="mt-2 flex h-2.5 w-full overflow-hidden rounded-full bg-slate-800">
-              {latest.items.map((p) => (
+              {displayLatest.map((p) => (
                 <div
                   key={`${p.year}-${p.typeCode}`}
                   style={{ width: `${Math.max(p.sharePercent, 1.5)}%` }}
@@ -441,18 +447,18 @@ const SystemCard: React.FC<{
               ))}
             </div>
             <div className="mt-2 space-y-1">
-              {latest.items.map((p) => (
+              {displayLatest.map((p) => (
                 <div
                   key={`${p.year}-${p.typeCode}`}
-                  className="flex items-center justify-between text-[11px]"
+                  className="flex items-center justify-between gap-2 text-[11px]"
                 >
-                  <div className="flex items-center gap-1.5 text-slate-300">
+                  <div className="flex min-w-0 items-center gap-1.5 text-slate-300">
                     <span
-                      className={`h-2 w-2 rounded-full ${productionColor(p.typeCode, p.typeName)}`}
+                      className={`h-2 w-2 shrink-0 rounded-full ${productionColor(p.typeCode, p.typeName)}`}
                     />
-                    <span>{p.typeName || p.typeCode}</span>
+                    <span className="truncate">{p.typeName || p.typeCode}</span>
                   </div>
-                  <div className="font-mono text-[11px] text-slate-200">
+                  <div className="shrink-0 font-mono text-[11px] text-slate-200">
                     {p.sharePercent.toFixed(1)}%{" "}
                     <span className="text-slate-500">({fmtGallons(p.quantityGallons)})</span>
                   </div>
@@ -462,25 +468,34 @@ const SystemCard: React.FC<{
 
             {byYear.length > 1 && (
               <div className="mt-2.5 border-t border-slate-800/80 pt-2">
-                <div className="mb-1 text-[10px] font-medium text-slate-400">
-                  Drought vs. Wet-Year Source Shift
+                <div className="mb-1.5 flex items-center justify-between text-[10px] font-medium text-slate-400">
+                  <span>Multi-Year Source Trend ({byYear[byYear.length - 1].year}–{latest.year})</span>
+                  <span>Top source %</span>
                 </div>
                 <div className="space-y-1">
-                  {byYear.slice(0, 6).reverse().map((yr) => (
-                    <div key={yr.year} className="flex items-center gap-2">
-                      <span className="w-8 font-mono text-[10px] text-slate-400">{yr.year}</span>
-                      <div className="flex h-2 flex-1 overflow-hidden rounded-full bg-slate-800">
-                        {yr.items.map((p) => (
-                          <div
-                            key={`${yr.year}-${p.typeCode}`}
-                            style={{ width: `${Math.max(p.sharePercent, 1)}%` }}
-                            className={productionColor(p.typeCode, p.typeName)}
-                            title={`${yr.year} ${p.typeName || p.typeCode}: ${p.sharePercent.toFixed(1)}%`}
-                          />
-                        ))}
+                  {byYear.slice(0, 6).reverse().map((yr) => {
+                    const top = yr.items[0];
+                    return (
+                      <div key={yr.year} className="flex items-center gap-2">
+                        <span className="w-8 shrink-0 font-mono text-[10px] text-slate-400">{yr.year}</span>
+                        <div className="flex h-2 flex-1 overflow-hidden rounded-full bg-slate-800">
+                          {yr.items
+                            .filter((p) => p.sharePercent >= 0.5)
+                            .map((p) => (
+                              <div
+                                key={`${yr.year}-${p.typeCode}`}
+                                style={{ width: `${Math.max(p.sharePercent, 1.5)}%` }}
+                                className={productionColor(p.typeCode, p.typeName)}
+                                title={`${yr.year} ${p.typeName || p.typeCode}: ${p.sharePercent.toFixed(1)}%`}
+                              />
+                            ))}
+                        </div>
+                        <span className="w-10 shrink-0 text-right font-mono text-[10px] text-slate-300">
+                          {top ? `${Math.round(top.sharePercent)}%` : "—"}
+                        </span>
                       </div>
-                    </div>
-                  ))}
+                    );
+                  })}
                 </div>
               </div>
             )}

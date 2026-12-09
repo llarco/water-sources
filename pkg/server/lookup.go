@@ -633,8 +633,10 @@ func (s *Server) loadSystemDetail(ctx context.Context, pwsid string, depth int) 
 		wRows.Close()
 	}
 
-	// EAR water production breakdown
+	// EAR water production breakdown: `production` holds ONLY the latest year (clean single-year mix),
+	// while `productionHistory` holds all multi-year drought/wet trend rows.
 	sys.Production = []ProductionSlice{}
+	sys.ProductionHistory = []ProductionSlice{}
 	pRows, err := s.pool.Query(ctx, `
 		SELECT year, type_code, type_name, quantity_af, quantity_gallons, share_percent
 		FROM water_production
@@ -642,10 +644,17 @@ func (s *Server) loadSystemDetail(ctx context.Context, pwsid string, depth int) 
 		ORDER BY year DESC, share_percent DESC
 	`, pwsid)
 	if err == nil {
+		latestYear := 0
 		for pRows.Next() {
 			var p ProductionSlice
 			if pRows.Scan(&p.Year, &p.TypeCode, &p.TypeName, &p.QuantityAF, &p.QuantityGallons, &p.SharePercent) == nil {
-				sys.Production = append(sys.Production, p)
+				if latestYear == 0 {
+					latestYear = p.Year
+				}
+				sys.ProductionHistory = append(sys.ProductionHistory, p)
+				if p.Year == latestYear {
+					sys.Production = append(sys.Production, p)
+				}
 			}
 		}
 		pRows.Close()
