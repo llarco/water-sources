@@ -116,7 +116,9 @@ func (r *Runner) ingestDWRLocalCanals(ctx context.Context) (int, error) {
 		if err := r.replaceAqueductWithGeoJSONs(ctx, "hetch-hetchy-aqueduct", hetchGeoms,
 			"California DWR GIS (i12 Canals & Aqueducts — Surveyed Centerline)", "surveyed",
 			-119.9661, 37.8736, -122.3172, 37.4833,
-		); err == nil {
+		); err != nil {
+			log.Printf("[ingest/dwr] WARN hetch-hetchy-aqueduct: %v", err)
+		} else {
 			upgraded++
 		}
 
@@ -173,7 +175,9 @@ func (r *Runner) ingestDWRLocalCanals(ctx context.Context) (int, error) {
 		if err := r.replaceAqueductWithGeoJSONs(ctx, "mokelumne-aqueduct", mokelumneGeoms,
 			"California DWR GIS (i12 Canals & Aqueducts — Surveyed Centerline)", "surveyed",
 			-120.8501, 38.2571, -122.1471, 37.8921,
-		); err == nil {
+		); err != nil {
+			log.Printf("[ingest/dwr] WARN mokelumne-aqueduct: %v", err)
+		} else {
 			upgraded++
 		}
 		spurJSON, _ := json.Marshal(map[string]any{
@@ -204,7 +208,9 @@ func (r *Runner) ingestDWRLocalCanals(ctx context.Context) (int, error) {
 		if err := r.replaceAqueductWithGeoJSONs(ctx, "contra-costa-canal", losVaquerosGeoms,
 			"California DWR GIS (i12 Los Vaqueros Pipeline — Surveyed Centerline)", "surveyed",
 			-121.6900, 37.8770, -121.7300, 37.8330,
-		); err == nil {
+		); err != nil {
+			log.Printf("[ingest/dwr] WARN contra-costa-canal: %v", err)
+		} else {
 			upgraded++
 		}
 		canalJSON, _ := json.Marshal(map[string]any{
@@ -264,7 +270,9 @@ func (r *Runner) ingestDWRSWPCenterline(ctx context.Context) (int, error) {
 		if err := r.replaceAqueductWithGeoJSONs(ctx, "south-bay-aqueduct", southBay,
 			"California DWR Geodetic Centerline (i17 State Water Project)", "surveyed",
 			-121.6135, 37.7810, -121.8500, 37.2800,
-		); err == nil {
+		); err != nil {
+			log.Printf("[ingest/dwr] WARN south-bay-aqueduct: %v", err)
+		} else {
 			upgraded++
 		}
 	}
@@ -273,11 +281,15 @@ func (r *Runner) ingestDWRSWPCenterline(ctx context.Context) (int, error) {
 		if err := r.replaceAqueductWithGeoJSONs(ctx, "north-bay-aqueduct", northBay,
 			"California DWR Geodetic Centerline (i17 State Water Project)", "surveyed",
 			-121.7960, 38.2740, -122.2250, 38.2260,
-		); err == nil {
+		); err != nil {
+			log.Printf("[ingest/dwr] WARN north-bay-aqueduct: %v", err)
+		} else {
 			upgraded++
 		}
 	}
 	if len(caAqNorth) > 0 {
+		dx := -120.8830 - (-121.5940)
+		dy := 36.9800 - 37.8380
 		_, err := r.pool.Exec(ctx, `
 			WITH raw AS (
 				SELECT ST_Force2D(ST_SetSRID(ST_GeomFromGeoJSON(g), 4326)) AS geom
@@ -296,8 +308,8 @@ func (r *Runner) ingestDWRSWPCenterline(ctx context.Context) (int, error) {
 			oriented AS (
 				SELECT ST_Multi(ST_Collect(
 					CASE
-						WHEN ((ST_X(ST_EndPoint(d.geom)) - ST_X(ST_StartPoint(d.geom))) * ($5 - $4)
-							+ (ST_Y(ST_EndPoint(d.geom)) - ST_Y(ST_StartPoint(d.geom))) * ($7 - $6)) < 0
+						WHEN ((ST_X(ST_EndPoint(d.geom)) - ST_X(ST_StartPoint(d.geom))) * $4::double precision
+							+ (ST_Y(ST_EndPoint(d.geom)) - ST_Y(ST_StartPoint(d.geom))) * $5::double precision) < 0
 						THEN ST_Reverse(d.geom)
 						ELSE d.geom
 					END
@@ -312,9 +324,10 @@ func (r *Runner) ingestDWRSWPCenterline(ctx context.Context) (int, error) {
 			WHERE aqueducts.slug = $1
 			  AND oriented.geom IS NOT NULL
 			  AND NOT ST_IsEmpty(oriented.geom)
-		`, "california-aqueduct-north", caAqNorth, "California DWR Geodetic Centerline (i17 State Water Project)",
-			-121.5940, -120.8830, 37.8380, 36.9800)
-		if err == nil {
+		`, "california-aqueduct-north", caAqNorth, "California DWR Geodetic Centerline (i17 State Water Project)", dx, dy)
+		if err != nil {
+			log.Printf("[ingest/dwr] WARN california-aqueduct-north: %v", err)
+		} else {
 			upgraded++
 		}
 	}
@@ -332,6 +345,8 @@ func (r *Runner) replaceAqueductWithGeoJSONs(
 	dataSource, accuracy string,
 	srcLon, srcLat, dstLon, dstLat float64,
 ) error {
+	dx := dstLon - srcLon
+	dy := dstLat - srcLat
 	_, err := r.pool.Exec(ctx, `
 		WITH raw AS (
 			SELECT ST_Force2D(ST_SetSRID(ST_GeomFromGeoJSON(g), 4326)) AS geom
@@ -345,8 +360,8 @@ func (r *Runner) replaceAqueductWithGeoJSONs(
 		oriented AS (
 			SELECT ST_Multi(ST_Collect(
 				CASE
-					WHEN ((ST_X(ST_EndPoint(d.geom)) - ST_X(ST_StartPoint(d.geom))) * ($7 - $5)
-						+ (ST_Y(ST_EndPoint(d.geom)) - ST_Y(ST_StartPoint(d.geom))) * ($8 - $6)) < 0
+					WHEN ((ST_X(ST_EndPoint(d.geom)) - ST_X(ST_StartPoint(d.geom))) * $5::double precision
+						+ (ST_Y(ST_EndPoint(d.geom)) - ST_Y(ST_StartPoint(d.geom))) * $6::double precision) < 0
 					THEN ST_Reverse(d.geom)
 					ELSE d.geom
 				END
@@ -361,7 +376,7 @@ func (r *Runner) replaceAqueductWithGeoJSONs(
 		WHERE aqueducts.slug = $1
 		  AND oriented.geom IS NOT NULL
 		  AND NOT ST_IsEmpty(oriented.geom)
-	`, slug, geojsons, dataSource, accuracy, srcLon, srcLat, dstLon, dstLat)
+	`, slug, geojsons, dataSource, accuracy, dx, dy)
 	return err
 }
 
