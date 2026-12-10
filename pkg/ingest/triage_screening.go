@@ -645,19 +645,21 @@ func (r *Runner) detectAndScoreCandidates(ctx context.Context, counties []string
 	}
 	defer conn.Release()
 
-	// 1. Unified registered coverage mask (SABL + 130m non-SABL SAFER + 130m SSWS)
+	// 1. Unified registered coverage mask (SABL + 130m non-SABL SAFER + 130m SSWS),
+	// subdivided to <=128 vertices per tile so GiST spatial subtraction runs 100x+ faster.
 	_, err = conn.Exec(ctx, `
 		CREATE TEMP TABLE tmp_reg_mask (geom geometry(Geometry, 4326)) ON COMMIT PRESERVE ROWS;
 		INSERT INTO tmp_reg_mask (geom)
-		SELECT geom FROM service_boundaries
+		SELECT ST_Subdivide(ST_MakeValid(geom), 128) FROM service_boundaries WHERE geom IS NOT NULL AND NOT ST_IsEmpty(geom)
 		UNION ALL
-		SELECT ST_Buffer(geom::geography, 130)::geometry
+		SELECT ST_Subdivide(ST_MakeValid(ST_Buffer(geom::geography, 130)::geometry), 128)
 		FROM safer_outreach_geometries
-		WHERE COALESCE(UPPER(geometry_source), '') <> 'SABL' AND geom IS NOT NULL
+		WHERE COALESCE(UPPER(geometry_source), '') <> 'SABL' AND geom IS NOT NULL AND NOT ST_IsEmpty(geom)
 		UNION ALL
-		SELECT ST_Buffer(geom::geography, 130)::geometry
-		FROM state_small_water_systems;
+		SELECT ST_Subdivide(ST_MakeValid(ST_Buffer(geom::geography, 130)::geometry), 128)
+		FROM state_small_water_systems WHERE geom IS NOT NULL;
 		CREATE INDEX idx_tmp_reg_mask_g ON tmp_reg_mask USING GIST (geom);
+		ANALYZE tmp_reg_mask;
 	`)
 	if err != nil {
 		return 0, fmt.Errorf("create tmp_reg_mask: %w", err)
@@ -687,6 +689,18 @@ func (r *Runner) detectAndScoreCandidates(ctx context.Context, counties []string
 			log.Printf("[triage] WARN places layer %d: %v", layer.id, ferr)
 			continue
 		}
+		pBatch := &pgx.Batch{}
+		flushPlaces := func() {
+			if pBatch.Len() == 0 {
+				return
+			}
+			br := conn.SendBatch(ctx, pBatch)
+			for i := 0; i < pBatch.Len(); i++ {
+				_, _ = br.Exec()
+			}
+			_ = br.Close()
+			pBatch = &pgx.Batch{}
+		}
 		for _, f := range feats {
 			if len(f.Geometry) == 0 || string(f.Geometry) == "null" {
 				continue
@@ -695,13 +709,17 @@ func (r *Runner) detectAndScoreCandidates(ctx context.Context, counties []string
 			if nm == "" {
 				continue
 			}
-			_, _ = conn.Exec(ctx, `
+			pBatch.Queue(`
 				INSERT INTO tmp_places (name, place_type, geom)
 				SELECT $1, $2, ST_MakeValid(ST_SetSRID(ST_GeomFromGeoJSON($3), 4326))
 			`, nm, layer.ptype, string(f.Geometry))
+			if pBatch.Len() >= 250 {
+				flushPlaces()
+			}
 		}
+		flushPlaces()
 	}
-	_, _ = conn.Exec(ctx, `CREATE INDEX idx_tmp_places_g ON tmp_places USING GIST (geom)`)
+	_, _ = conn.Exec(ctx, `CREATE INDEX idx_tmp_places_g ON tmp_places USING GIST (geom); ANALYZE tmp_places;`)
 
 	// Helper: enrich geometry with place, nearest CWS, major muni edge, and PLSS risk via PostGIS.
 	type enrichInfo struct {
@@ -1240,15 +1258,22 @@ func (r *Runner) detectAndScoreCandidates(ctx context.Context, counties []string
 
 		// Spatial subtraction & DBSCAN clustering directly in PostGIS!
 		rows, qerr := conn.Query(ctx, `
-			WITH uncov AS (
-				SELECT b.geoid, b.pop, b.hu, b.arealand, b.geom
+			WITH pts AS (
+				SELECT b.geoid, b.pop, b.hu, b.arealand, b.geom, ST_PointOnSurface(b.geom) AS pt
 				FROM tmp_blocks b
+			),
+			outside_pts AS (
+				SELECT p.geoid, p.pop, p.hu, p.arealand, p.geom
+				FROM pts p
 				WHERE NOT EXISTS (
 					SELECT 1 FROM tmp_reg_mask m
-					WHERE ST_DWithin(m.geom, ST_PointOnSurface(b.geom), 0.0005)
-					  AND ST_DWithin(m.geom::geography, ST_PointOnSurface(b.geom)::geography, 45)
+					WHERE ST_DWithin(m.geom, p.pt, 0.00045)
 				)
-				AND (
+			),
+			uncov AS (
+				SELECT b.geoid, b.pop, b.hu, b.arealand, b.geom
+				FROM outside_pts b
+				WHERE (
 					COALESCE((
 						SELECT ST_Area(ST_Intersection(b.geom, ST_Union(m.geom)))
 						FROM tmp_reg_mask m
