@@ -624,4 +624,22 @@ var schemaStatements = []string{
 		created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 	)`,
 	`CREATE INDEX IF NOT EXISTS idx_access_codes_hash ON access_codes (code_hash)`,
+
+	// Security & access audit log (logins, failed/blocked attempts, admin changes, lookups, SSO visits)
+	`CREATE TABLE IF NOT EXISTS access_audit_events (
+		id BIGSERIAL PRIMARY KEY,
+		created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+		event_type TEXT NOT NULL,
+		severity TEXT NOT NULL DEFAULT 'info',
+		host TEXT NOT NULL DEFAULT '',
+		actor TEXT NOT NULL DEFAULT '',
+		code_preview TEXT NOT NULL DEFAULT '',
+		client_ip TEXT NOT NULL DEFAULT '',
+		country TEXT NOT NULL DEFAULT '',
+		user_agent TEXT NOT NULL DEFAULT '',
+		path TEXT NOT NULL DEFAULT '',
+		detail TEXT NOT NULL DEFAULT ''
+	)`,
+	`CREATE INDEX IF NOT EXISTS idx_access_audit_created ON access_audit_events (created_at DESC)`,
+	`CREATE INDEX IF NOT EXISTS idx_access_audit_type ON access_audit_events (event_type)`,
 }

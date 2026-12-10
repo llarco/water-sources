@@ -266,6 +266,7 @@ func (s *Server) accessGateMiddleware(next http.Handler) http.Handler {
 		p := r.URL.Path
 		// Never expose internal admin, ingestion, or metrics endpoints on public hosts.
 		if p == "/metrics" || p == "/api/ingest" || strings.HasPrefix(p, "/api/admin") {
+			s.recordAuditFromRequest(r, "forbidden_block", "alert", "Public Caller", "", "Blocked public probe to internal endpoint (403)")
 			writeError(w, http.StatusForbidden, "endpoint disabled on public host")
 			return
 		}
@@ -275,6 +276,9 @@ func (s *Server) accessGateMiddleware(next http.Handler) http.Handler {
 			return
 		}
 		if ok, _ := s.validateSessionCookie(r.Context(), r); !ok {
+			if s.shouldLogDeduped("401:"+clientIP(r), 60*time.Second) {
+				s.recordAuditFromRequest(r, "unauthorized_block", "warn", "Unauthenticated", "", "Blocked unauthenticated API request (401)")
+			}
 			w.Header().Set("Cache-Control", "no-store")
 			writeError(w, http.StatusUnauthorized, "access code required")
 			return
@@ -308,6 +312,7 @@ func (s *Server) handleAuthStatus(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleAuthLogin(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	if !s.loginLimiter.allow(clientIP(r)) {
+		s.recordAuditFromRequest(r, "login_rate_limited", "alert", "Guest", "", "Rate-limited after repeated access code attempts (429)")
 		writeError(w, http.StatusTooManyRequests, "too many attempts — please wait a few minutes and try again")
 		return
 	}
@@ -327,19 +332,25 @@ func (s *Server) handleAuthLogin(w http.ResponseWriter, r *http.Request) {
 
 	ctx := r.Context()
 	var id int
-	var label string
+	var label, preview string
 	var enabled bool
 	var expiresAt *time.Time
 	err := s.pool.QueryRow(ctx, `
-		SELECT id, label, enabled, expires_at
+		SELECT id, label, code_preview, enabled, expires_at
 		FROM access_codes
 		WHERE code_hash = $1
-	`, hash).Scan(&id, &label, &enabled, &expiresAt)
+	`, hash).Scan(&id, &label, &preview, &enabled, &expiresAt)
 	if err != nil || !enabled {
+		reason := "Invalid access code"
+		if err == nil && !enabled {
+			reason = "Attempted revoked access code (" + label + ")"
+		}
+		s.recordAuditFromRequest(r, "login_failed", "warn", label, preview, reason)
 		writeError(w, http.StatusUnauthorized, "invalid or revoked access code")
 		return
 	}
 	if expiresAt != nil && time.Now().After(*expiresAt) {
+		s.recordAuditFromRequest(r, "login_failed", "warn", label, preview, "Attempted expired access code")
 		writeError(w, http.StatusUnauthorized, "this access code has expired")
 		return
 	}
@@ -349,6 +360,7 @@ func (s *Server) handleAuthLogin(w http.ResponseWriter, r *http.Request) {
 		SET use_count = use_count + 1, last_used_at = NOW()
 		WHERE id = $1
 	`, id)
+	s.recordAuditFromRequest(r, "login_success", "info", label, preview, "Unlocked public site via access code")
 
 	exp := time.Now().Add(accessSessionTTL)
 	if expiresAt != nil && expiresAt.Before(exp) {
@@ -380,6 +392,9 @@ func (s *Server) handleAuthLogin(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleAuthLogout(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
+	if ok, lbl := s.validateSessionCookie(r.Context(), r); ok {
+		s.recordAuditFromRequest(r, "logout", "info", lbl, "", "Guest signed out")
+	}
 	http.SetCookie(w, &http.Cookie{
 		Name:     accessCookieName,
 		Value:    "",
@@ -487,6 +502,7 @@ func (s *Server) handleAdminCreateAccessCode(w http.ResponseWriter, r *http.Requ
 		sVal := dbExp.UTC().Format(time.RFC3339)
 		rec.ExpiresAt = &sVal
 	}
+	s.recordAuditFromRequest(r, "code_created", "info", adminActorFromRequest(r), rec.CodePreview, "Created access code for "+rec.Label)
 	writeJSON(w, http.StatusCreated, map[string]any{
 		"code":   code,
 		"record": rec,
@@ -513,9 +529,16 @@ func (s *Server) handleAdminUpdateAccessCode(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	if req.Enabled != nil {
+		var lbl, prev string
+		_ = s.pool.QueryRow(r.Context(), `SELECT label, code_preview FROM access_codes WHERE id = $1`, id).Scan(&lbl, &prev)
 		if _, err := s.pool.Exec(r.Context(), `UPDATE access_codes SET enabled = $2 WHERE id = $1`, id, *req.Enabled); err != nil {
 			writeError(w, http.StatusInternalServerError, "update failed")
 			return
+		}
+		if *req.Enabled {
+			s.recordAuditFromRequest(r, "code_enabled", "info", adminActorFromRequest(r), prev, "Re-enabled access code "+lbl)
+		} else {
+			s.recordAuditFromRequest(r, "code_revoked", "warn", adminActorFromRequest(r), prev, "Revoked access code "+lbl)
 		}
 	}
 	if req.Label != nil {
@@ -542,6 +565,8 @@ func (s *Server) handleAdminDeleteAccessCode(w http.ResponseWriter, r *http.Requ
 		writeError(w, http.StatusBadRequest, "invalid access code id")
 		return
 	}
+	var delLbl, delPrev string
+	_ = s.pool.QueryRow(r.Context(), `SELECT label, code_preview FROM access_codes WHERE id = $1`, id).Scan(&delLbl, &delPrev)
 	tag, err := s.pool.Exec(r.Context(), `DELETE FROM access_codes WHERE id = $1`, id)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "delete failed")
@@ -551,6 +576,7 @@ func (s *Server) handleAdminDeleteAccessCode(w http.ResponseWriter, r *http.Requ
 		writeError(w, http.StatusNotFound, "access code not found")
 		return
 	}
+	s.recordAuditFromRequest(r, "code_deleted", "warn", adminActorFromRequest(r), delPrev, "Deleted access code "+delLbl)
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
 

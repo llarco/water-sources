@@ -49,6 +49,8 @@ type Server struct {
 	adminAllowedEmails map[string]bool
 	accessKeyMu        sync.Mutex
 	accessSigningKey   []byte
+	auditDedupMu       sync.Mutex
+	auditDedup         map[string]time.Time
 
 	httpRequests  atomic.Int64
 	lookupQueries atomic.Int64
@@ -112,6 +114,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/admin/access-codes", s.handleAdminCreateAccessCode)
 	mux.HandleFunc("PATCH /api/admin/access-codes/{id}", s.handleAdminUpdateAccessCode)
 	mux.HandleFunc("DELETE /api/admin/access-codes/{id}", s.handleAdminDeleteAccessCode)
+	mux.HandleFunc("GET /api/admin/audit", s.handleAdminListAudit)
+	mux.HandleFunc("POST /api/admin/audit", s.handleAdminIngestAudit)
 	mux.HandleFunc("GET /api/status", s.handleStatus)
 	mux.HandleFunc("GET /api/overview", s.handleOverview)
 	mux.HandleFunc("GET /api/lookup", s.handleLookup)
@@ -666,6 +670,14 @@ func (s *Server) handleLookup(w http.ResponseWriter, r *http.Request) {
 	}
 	if hasCoords {
 		lat, lon := parsedLat, parsedLon
+		if s.isPublicGatedRequest(r) {
+			_, lbl := s.validateSessionCookie(ctx, r)
+			detail := address
+			if detail == "" {
+				detail = fmt.Sprintf("%.4f, %.4f", lat, lon)
+			}
+			s.recordAuditFromRequest(r, "water_lookup", "info", lbl, "", "Looked up "+detail)
+		}
 		cacheKey = fmt.Sprintf("pt:%.4f,%.4f:%s", lat, lon, strings.ToLower(address))
 		if cached := s.lookupCache.get(cacheKey); cached != nil {
 			serveCachedJSON(w, r, cached, "public, max-age=120")
@@ -689,6 +701,10 @@ func (s *Server) handleLookup(w http.ResponseWriter, r *http.Request) {
 			Geocoder:       geocoderName,
 		}
 	} else if address != "" {
+		if s.isPublicGatedRequest(r) {
+			_, lbl := s.validateSessionCookie(ctx, r)
+			s.recordAuditFromRequest(r, "water_lookup", "info", lbl, "", "Looked up "+address)
+		}
 		cacheKey = "addr:" + strings.ToLower(address)
 		if cached := s.lookupCache.get(cacheKey); cached != nil {
 			serveCachedJSON(w, r, cached, "public, max-age=120")
@@ -727,6 +743,10 @@ func (s *Server) handleLookup(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleSystem(w http.ResponseWriter, r *http.Request) {
 	s.lookupQueries.Add(1)
 	pwsid := strings.TrimSpace(r.PathValue("pwsid"))
+	if s.isPublicGatedRequest(r) && pwsid != "" {
+		_, lbl := s.validateSessionCookie(r.Context(), r)
+		s.recordAuditFromRequest(r, "water_lookup", "info", lbl, "", "Inspected water system "+strings.ToUpper(pwsid))
+	}
 	cacheKey := "pwsid:" + strings.ToUpper(pwsid)
 	if cached := s.lookupCache.get(cacheKey); cached != nil {
 		serveCachedJSON(w, r, cached, "public, max-age=120")

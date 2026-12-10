@@ -4,6 +4,7 @@ go_library(
     name = "server",
     srcs = [
         "access.go",
+        "audit.go",
         "cache.go",
         "env_queries.go",
         "lookup.go",
