@@ -770,7 +770,7 @@ export const PotentialViolationsPanel: React.FC<PotentialViolationsPanelProps> =
             onChange={onToggleIncludeBoundaryGaps}
             className="h-3 w-3 accent-amber-400"
           />
-          <span>Include boundary gaps</span>
+          <span>Include low-confidence (boundary gaps &amp; likely private wells)</span>
         </label>
       </div>
 

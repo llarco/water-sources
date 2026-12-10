@@ -2,6 +2,7 @@ package ingest
 
 import (
 	"context"
+	"regexp"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -29,6 +30,10 @@ const (
 	caCDESchoolsURL       = "https://services3.arcgis.com/fdvHcZVgB2QSRNkL/arcgis/rest/services/SchoolSites2324/FeatureServer/0/query"
 	caCalHHSFacilitiesURL = "https://services5.arcgis.com/fMBfBrOnc6OOzh7V/arcgis/rest/services/facilitylist/FeatureServer/0/query"
 )
+
+// nonCampusSchoolRe filters virtual / independent-study / administrative school records that have no
+// physical campus water service.
+var nonCampusSchoolRe = regexp.MustCompile(`(?i)\b(online|virtual|independent study|home ?school|distance learning|adult (school|education)|community day|court school|county office)\b`)
 
 type ccUseCodeMeta struct {
 	Category string
@@ -656,6 +661,10 @@ func (r *Runner) detectAndScoreCandidates(ctx context.Context, counties []string
 		FROM safer_outreach_geometries
 		WHERE COALESCE(UPPER(geometry_source), '') <> 'SABL' AND geom IS NOT NULL AND NOT ST_IsEmpty(geom)
 		UNION ALL
+		SELECT ST_Subdivide(ST_MakeValid(geom), 128)
+		FROM safer_outreach_geometries
+		WHERE COALESCE(UPPER(geometry_source), '') = 'SABL' AND geom IS NOT NULL AND NOT ST_IsEmpty(geom)
+		UNION ALL
 		SELECT ST_Subdivide(ST_MakeValid(ST_Buffer(geom::geography, 130)::geometry), 128)
 		FROM state_small_water_systems WHERE geom IS NOT NULL;
 		CREATE INDEX idx_tmp_reg_mask_g ON tmp_reg_mask USING GIST (geom);
@@ -778,7 +787,7 @@ func (r *Runner) detectAndScoreCandidates(ctx context.Context, counties []string
 				COALESCE((SELECT dist_km FROM cws), 0),
 				COALESCE((SELECT water_system_name FROM cws), ''),
 				COALESCE((SELECT pwsid FROM cws), ''),
-				COALESCE((SELECT (dist_km <= 0.05 AND pop >= 10000) FROM cws), FALSE),
+				COALESCE((SELECT ((dist_km <= 0.05 AND pop >= 1000) OR (dist_km <= 0.3 AND pop >= 5000)) FROM cws), FALSE),
 				COALESCE((SELECT mtrs FROM plss), ''),
 				COALESCE((SELECT domestic_wells FROM plss), 0),
 				COALESCE((SELECT NULLIF(combined_risk, '') FROM plss), 'Not Assessed'),
@@ -1029,7 +1038,7 @@ func (r *Runner) detectAndScoreCandidates(ctx context.Context, counties []string
 				continue
 			}
 			name := triageStr(f.Properties, "SchoolName")
-			if name == "" {
+			if name == "" || nonCampusSchoolRe.MatchString(name) {
 				continue
 			}
 			enroll := triageInt(f.Properties, "EnrollTotal")
@@ -1357,6 +1366,7 @@ func (r *Runner) detectAndScoreCandidates(ctx context.Context, counties []string
 				} else {
 					category = "Rural Residential Cluster (Verify Shared vs Domestic Wells)"
 					statute = "HSC § 116275(i) / (n): Verify piped distribution"
+					bucket = "Likely Private Wells"
 					score += 34
 					reasons = append(reasons, fmt.Sprintf("%d HU / %d residents outside SABL (%.2f HU/acre), %.2f km from %s", hu, pop, dens, ei.NearestPWSKm, ei.NearestPWSName))
 				}
