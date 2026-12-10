@@ -217,4 +217,27 @@ func TestAccessGateSigningAndMiddleware(t *testing.T) {
 	if recInt.Code != http.StatusOK {
 		t.Fatalf("internal /api/overview: want 200 got %d", recInt.Code)
 	}
+
+	// 4. SSO-protected admin host allows configured email, rejects other emails, and never allows public host
+	s.adminAllowedEmails = parseAllowedEmails("owner@example.com")
+	ssoReq := httptest.NewRequest(http.MethodGet, "/api/admin/access-codes", nil)
+	ssoReq.Host = "admin.example.com"
+	ssoReq.RemoteAddr = "198.51.100.10:1234"
+	ssoReq.Header.Set("Cf-Access-Authenticated-User-Email", "owner@example.com")
+	if !s.isAdminAllowed(ssoReq) {
+		t.Fatalf("expected configured SSO email on non-gated host to be adminAllowed")
+	}
+	ssoOther := httptest.NewRequest(http.MethodGet, "/api/admin/access-codes", nil)
+	ssoOther.Host = "admin.example.com"
+	ssoOther.RemoteAddr = "198.51.100.10:1234"
+	ssoOther.Header.Set("Cf-Access-Authenticated-User-Email", "stranger@example.com")
+	if s.isAdminAllowed(ssoOther) {
+		t.Fatalf("expected non-allowlisted SSO email to be rejected")
+	}
+	ssoOnPublic := httptest.NewRequest(http.MethodGet, "/api/admin/access-codes", nil)
+	ssoOnPublic.Host = "public.example.com"
+	ssoOnPublic.Header.Set("Cf-Access-Authenticated-User-Email", "owner@example.com")
+	if s.isAdminAllowed(ssoOnPublic) {
+		t.Fatalf("expected public gated host to never allow admin even with email header")
+	}
 }

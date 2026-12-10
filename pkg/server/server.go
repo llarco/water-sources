@@ -45,9 +45,10 @@ type Server struct {
 	suggestLimiter *ipRateLimiter
 	loginLimiter   *ipRateLimiter
 
-	accessGateHosts  map[string]bool
-	accessKeyMu      sync.Mutex
-	accessSigningKey []byte
+	accessGateHosts    map[string]bool
+	adminAllowedEmails map[string]bool
+	accessKeyMu        sync.Mutex
+	accessSigningKey   []byte
 
 	httpRequests  atomic.Int64
 	lookupQueries atomic.Int64
@@ -66,7 +67,8 @@ func New(pool *pgxpool.Pool, ingestor *ingest.Runner, staticDir string, ingestCo
 		lookupLimiter:   newIPRateLimiter(30, 12),
 		suggestLimiter:  newIPRateLimiter(60, 20),
 		loginLimiter:    newIPRateLimiter(6, 10),
-		accessGateHosts: parseAccessGateHosts(os.Getenv("ACCESS_GATE_HOSTS")),
+		accessGateHosts:    parseAccessGateHosts(os.Getenv("ACCESS_GATE_HOSTS")),
+		adminAllowedEmails: parseAllowedEmails(os.Getenv("ADMIN_ALLOWED_EMAILS")),
 	}
 }
 

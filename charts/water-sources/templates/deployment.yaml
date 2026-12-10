@@ -37,6 +37,10 @@ spec:
             - name: ACCESS_GATE_HOSTS
               value: "{{ .Values.accessGateHosts }}"
             {{- end }}
+            {{- if .Values.adminAllowedEmails }}
+            - name: ADMIN_ALLOWED_EMAILS
+              value: "{{ .Values.adminAllowedEmails }}"
+            {{- end }}
           envFrom:
             - secretRef:
                 name: {{ .Values.dbSecretName }}

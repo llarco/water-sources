@@ -73,9 +73,6 @@ func (s *Server) isPublicGatedRequest(r *http.Request) bool {
 	if len(s.accessGateHosts) == 0 {
 		return false
 	}
-	if strings.TrimSpace(r.Header.Get("CF-Connecting-IP")) != "" {
-		return true
-	}
 	if xfh := normalizeHost(r.Header.Get("X-Forwarded-Host")); xfh != "" && s.accessGateHosts[xfh] {
 		return true
 	}
@@ -85,11 +82,32 @@ func (s *Server) isPublicGatedRequest(r *http.Request) bool {
 	return false
 }
 
+func parseAllowedEmails(raw string) map[string]bool {
+	out := make(map[string]bool)
+	for _, part := range strings.Split(raw, ",") {
+		e := strings.ToLower(strings.TrimSpace(part))
+		if e != "" {
+			out[e] = true
+		}
+	}
+	return out
+}
+
 func (s *Server) isAdminAllowed(r *http.Request) bool {
 	if s.isPublicGatedRequest(r) {
 		return false
 	}
-	return s.isIngestAuthorized(r)
+	if s.isIngestAuthorized(r) {
+		return true
+	}
+	// Support SSO-authenticated remote admin hosts (e.g. behind Cloudflare Access) when explicitly configured.
+	if len(s.adminAllowedEmails) > 0 {
+		cfEmail := strings.ToLower(strings.TrimSpace(r.Header.Get("Cf-Access-Authenticated-User-Email")))
+		if cfEmail != "" && s.adminAllowedEmails[cfEmail] {
+			return true
+		}
+	}
+	return false
 }
 
 func (s *Server) getSessionSigningKey(ctx context.Context) []byte {

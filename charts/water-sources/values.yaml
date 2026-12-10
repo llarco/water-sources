@@ -18,6 +18,9 @@ autoIngestOnEmpty: "true"
 # Optional comma-separated public hostnames gated behind Postgres-backed access codes
 accessGateHosts: ""
 
+# Optional comma-separated SSO-authenticated emails allowed to manage access codes on non-gated admin hosts
+adminAllowedEmails: ""
+
 # Weekly CronJob to refresh SWRCB/SDWIS/EAR/CNRA public datasets
 ingestCron:
   enabled: true
