@@ -92,6 +92,149 @@ func (l *ipRateLimiter) allow(ip string) bool {
 	return true
 }
 
+type loginLockoutEntry struct {
+	failures    int
+	lastFailure time.Time
+	lockedUntil time.Time
+}
+
+// loginBruteForceGuard enforces progressive exponential per-IP lockouts and a global
+// distributed failed-login circuit breaker to prevent access-code exhaustion attacks.
+type loginBruteForceGuard struct {
+	mu             sync.Mutex
+	byIP           map[string]*loginLockoutEntry
+	globalFailures []time.Time
+	globalLockedTo time.Time
+}
+
+func newLoginBruteForceGuard() *loginBruteForceGuard {
+	return &loginBruteForceGuard{
+		byIP: make(map[string]*loginLockoutEntry, 128),
+	}
+}
+
+// check returns (allowed, retryAfterSeconds, reason).
+func (g *loginBruteForceGuard) check(ip string) (bool, int, string) {
+	if g == nil {
+		return true, 0, ""
+	}
+	now := time.Now()
+	g.mu.Lock()
+	defer g.mu.Unlock()
+
+	if now.Before(g.globalLockedTo) {
+		secs := int(time.Until(g.globalLockedTo).Seconds()) + 1
+		return false, secs, "global brute-force cooldown active"
+	}
+	if ent, ok := g.byIP[ip]; ok && now.Before(ent.lockedUntil) {
+		secs := int(time.Until(ent.lockedUntil).Seconds()) + 1
+		return false, secs, fmt.Sprintf("IP locked after %d failed attempts", ent.failures)
+	}
+	return true, 0, ""
+}
+
+// recordFailure increments IP and global failure counters and returns (newlyLocked, lockoutDuration, totalIPFailures).
+func (g *loginBruteForceGuard) recordFailure(ip string) (bool, time.Duration, int) {
+	if g == nil {
+		return false, 0, 0
+	}
+	now := time.Now()
+	g.mu.Lock()
+	defer g.mu.Unlock()
+
+	// Evict stale entries if map grows large.
+	if len(g.byIP) >= maxRateLimiterBuckets {
+		for k, v := range g.byIP {
+			if now.Sub(v.lastFailure) > 24*time.Hour && now.After(v.lockedUntil) {
+				delete(g.byIP, k)
+			}
+		}
+		if len(g.byIP) >= maxRateLimiterBuckets {
+			for k := range g.byIP {
+				delete(g.byIP, k)
+				if len(g.byIP) < maxRateLimiterBuckets/2 {
+					break
+				}
+			}
+		}
+	}
+
+	ent, ok := g.byIP[ip]
+	if !ok || now.Sub(ent.lastFailure) > 24*time.Hour {
+		ent = &loginLockoutEntry{}
+		g.byIP[ip] = ent
+	}
+	ent.failures++
+	ent.lastFailure = now
+
+	var lockDur time.Duration
+	switch {
+	case ent.failures >= 15:
+		lockDur = 24 * time.Hour
+	case ent.failures >= 10:
+		lockDur = 30 * time.Minute
+	case ent.failures >= 5:
+		lockDur = 5 * time.Minute
+	}
+	newlyLocked := false
+	if lockDur > 0 {
+		ent.lockedUntil = now.Add(lockDur)
+		newlyLocked = true
+	}
+
+	// Track global failed logins across all IPs within a 5-minute window (distributed botnet protection).
+	cutoff := now.Add(-5 * time.Minute)
+	kept := g.globalFailures[:0]
+	for _, ts := range g.globalFailures {
+		if ts.After(cutoff) {
+			kept = append(kept, ts)
+		}
+	}
+	g.globalFailures = append(kept, now)
+	if len(g.globalFailures) >= 40 {
+		g.globalLockedTo = now.Add(5 * time.Minute)
+	}
+
+	return newlyLocked, lockDur, ent.failures
+}
+
+func (g *loginBruteForceGuard) recordSuccess(ip string) {
+	if g == nil {
+		return
+	}
+	g.mu.Lock()
+	delete(g.byIP, ip)
+	g.mu.Unlock()
+}
+
+func (g *loginBruteForceGuard) stats() (lockedIPs int, globalCooldown bool) {
+	if g == nil {
+		return 0, false
+	}
+	now := time.Now()
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	for _, ent := range g.byIP {
+		if now.Before(ent.lockedUntil) {
+			lockedIPs++
+		}
+	}
+	return lockedIPs, now.Before(g.globalLockedTo)
+}
+
+func (g *loginBruteForceGuard) clearAll() int {
+	if g == nil {
+		return 0
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	n := len(g.byIP)
+	g.byIP = make(map[string]*loginLockoutEntry, 64)
+	g.globalFailures = nil
+	g.globalLockedTo = time.Time{}
+	return n
+}
+
 func remoteAddrIP(r *http.Request) string {
 	host, _, err := net.SplitHostPort(strings.TrimSpace(r.RemoteAddr))
 	if err == nil && host != "" {

@@ -45,6 +45,7 @@ type Server struct {
 	lookupLimiter  *ipRateLimiter
 	suggestLimiter *ipRateLimiter
 	loginLimiter   *ipRateLimiter
+	loginGuard     *loginBruteForceGuard
 	tileLimiter    *ipRateLimiter
 	triageLimiter  *ipRateLimiter
 	naipLimiter    *ipRateLimiter
@@ -85,6 +86,7 @@ func New(pool *pgxpool.Pool, ingestor *ingest.Runner, staticDir string, ingestCo
 		lookupLimiter:        newIPRateLimiter(30, 12),
 		suggestLimiter:       newIPRateLimiter(60, 20),
 		loginLimiter:         newIPRateLimiter(6, 10),
+		loginGuard:           newLoginBruteForceGuard(),
 		tileLimiter:          newIPRateLimiter(600, 120),
 		triageLimiter:        newIPRateLimiter(60, 20),
 		naipLimiter:          newIPRateLimiter(30, 12),
@@ -139,6 +141,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("DELETE /api/admin/access-codes/{id}", s.handleAdminDeleteAccessCode)
 	mux.HandleFunc("GET /api/admin/audit", s.handleAdminListAudit)
 	mux.HandleFunc("POST /api/admin/audit", s.handleAdminIngestAudit)
+	mux.HandleFunc("POST /api/admin/lockouts/clear", s.handleAdminClearLockouts)
 	mux.HandleFunc("GET /api/status", s.handleStatus)
 	mux.HandleFunc("GET /api/overview", s.handleOverview)
 	mux.HandleFunc("GET /api/lookup", s.handleLookup)

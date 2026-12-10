@@ -371,7 +371,17 @@ func (s *Server) handleAuthStatus(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleAuthLogin(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
-	if !s.loginLimiter.allow(clientIP(r)) {
+	ip := clientIP(r)
+	if ok, retrySec, reason := s.loginGuard.check(ip); !ok {
+		w.Header().Set("Retry-After", strconv.Itoa(retrySec))
+		if s.shouldLogDeduped("lockout:"+ip, 60*time.Second) {
+			s.recordAuditFromRequest(r, "login_rate_limited", "alert", "Guest", "", "Brute-force lockout enforced: "+reason)
+		}
+		writeError(w, http.StatusTooManyRequests, "too many failed attempts — access temporarily locked; please try again later")
+		return
+	}
+	if !s.loginLimiter.allow(ip) {
+		w.Header().Set("Retry-After", "30")
 		s.recordAuditFromRequest(r, "login_rate_limited", "alert", "Guest", "", "Rate-limited after repeated access code attempts (429)")
 		writeError(w, http.StatusTooManyRequests, "too many attempts — please wait a few minutes and try again")
 		return
@@ -402,20 +412,30 @@ func (s *Server) handleAuthLogin(w http.ResponseWriter, r *http.Request) {
 		WHERE code_hash = $1 OR code_hash = $2
 		LIMIT 1
 	`, primaryHash, legacyHash).Scan(&id, &label, &preview, &enabled, &expiresAt)
-	if err != nil || !enabled {
+	if err != nil || !enabled || (expiresAt != nil && time.Now().After(*expiresAt)) {
 		reason := "Invalid access code"
 		if err == nil && !enabled {
 			reason = "Attempted revoked access code (" + label + ")"
+		} else if err == nil && expiresAt != nil && time.Now().After(*expiresAt) {
+			reason = "Attempted expired access code"
 		}
-		s.recordAuditFromRequest(r, "login_failed", "warn", label, preview, reason)
+		locked, lockDur, attempts := s.loginGuard.recordFailure(ip)
+		sev := "warn"
+		if locked {
+			sev = "alert"
+			reason = fmt.Sprintf("%s — IP locked for %s (%d failed attempts)", reason, lockDur.Round(time.Second), attempts)
+		}
+		s.recordAuditFromRequest(r, "login_failed", sev, label, preview, reason)
+		// Constant 500ms failure delay slows down automated guessing without affecting valid logins.
+		select {
+		case <-time.After(500 * time.Millisecond):
+		case <-ctx.Done():
+		}
 		writeError(w, http.StatusUnauthorized, "invalid, revoked, or expired access code")
 		return
 	}
-	if expiresAt != nil && time.Now().After(*expiresAt) {
-		s.recordAuditFromRequest(r, "login_failed", "warn", label, preview, "Attempted expired access code")
-		writeError(w, http.StatusUnauthorized, "invalid, revoked, or expired access code")
-		return
-	}
+
+	s.loginGuard.recordSuccess(ip)
 
 	key, kerr := s.getSessionSigningKey(ctx)
 	if kerr != nil {
@@ -659,6 +679,17 @@ func (s *Server) handleAdminDeleteAccessCode(w http.ResponseWriter, r *http.Requ
 	}
 	s.recordAuditFromRequest(r, "code_deleted", "warn", s.adminActorFromRequest(r), delPrev, "Deleted access code "+delLbl)
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+func (s *Server) handleAdminClearLockouts(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	if !s.isAdminAllowed(r) {
+		writeError(w, http.StatusForbidden, "admin access is only allowed from authorized internal hosts")
+		return
+	}
+	cleared := s.loginGuard.clearAll()
+	s.recordAuditFromRequest(r, "lockouts_cleared", "info", s.adminActorFromRequest(r), "", fmt.Sprintf("Cleared %d brute-force IP lockout entries", cleared))
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "cleared": cleared})
 }
 
 func sortedKeys(m map[string]bool) []string {

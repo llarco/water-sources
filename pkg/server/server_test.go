@@ -362,3 +362,31 @@ func TestSecurityHeadersCSRFAndCacheControl(t *testing.T) {
 		t.Fatalf("expected private Cache-Control on public gated host, got %q", cc)
 	}
 }
+
+func TestLoginBruteForceGuard(t *testing.T) {
+	g := newLoginBruteForceGuard()
+	ip := "203.0.113.55"
+	for i := 1; i <= 4; i++ {
+		locked, _, _ := g.recordFailure(ip)
+		if locked {
+			t.Fatalf("expected no lockout on attempt %d", i)
+		}
+		if ok, _, _ := g.check(ip); !ok {
+			t.Fatalf("expected allowed before 5th failure")
+		}
+	}
+	locked, dur, n := g.recordFailure(ip)
+	if !locked || dur != 5*time.Minute || n != 5 {
+		t.Fatalf("expected 5m lockout on 5th failure, got locked=%v dur=%v n=%d", locked, dur, n)
+	}
+	if ok, retry, _ := g.check(ip); ok || retry <= 0 {
+		t.Fatalf("expected IP locked out with positive retryAfter, got ok=%v retry=%d", ok, retry)
+	}
+	if lockedIPs, _ := g.stats(); lockedIPs != 1 {
+		t.Fatalf("expected 1 locked IP, got %d", lockedIPs)
+	}
+	g.recordSuccess(ip)
+	if ok, _, _ := g.check(ip); !ok {
+		t.Fatalf("expected lockout cleared on successful login")
+	}
+}

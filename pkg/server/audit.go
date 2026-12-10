@@ -43,8 +43,10 @@ type AuditSummary struct {
 	SSOVisits24h int `json:"ssoVisits24h"`
 	UniqueIPs24h int `json:"uniqueIps24h"`
 	Events7d     int `json:"events7d"`
-	ActiveCodes  int `json:"activeCodes"`
-	TotalCodes   int `json:"totalCodes"`
+	ActiveCodes          int  `json:"activeCodes"`
+	TotalCodes           int  `json:"totalCodes"`
+	LockedOutIPs         int  `json:"lockedOutIps"`
+	GlobalCooldownActive bool `json:"globalCooldownActive"`
 }
 
 // AuditLogResponse is returned by GET /api/admin/audit.
@@ -321,6 +323,10 @@ func (s *Server) handleAdminListAudit(w http.ResponseWriter, r *http.Request) {
 		}
 		rows.Close()
 	}
+
+	lockedIPs, globalCooldown := s.loginGuard.stats()
+	resp.Summary.LockedOutIPs = lockedIPs
+	resp.Summary.GlobalCooldownActive = globalCooldown
 
 	writeJSON(w, http.StatusOK, resp)
 }
