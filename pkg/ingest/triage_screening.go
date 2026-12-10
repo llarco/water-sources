@@ -858,15 +858,27 @@ func (r *Runner) detectAndScoreCandidates(ctx context.Context, counties []string
 				FROM agg
 			`)
 			if qerr == nil {
-				ccCount := 0
+				type ccClusterRow struct {
+					pcnt, sqft, topUC int
+					acres, lat, lon   float64
+					useDescs, addrs, apns []string
+					topCity, topURL, gj   string
+				}
+				var ccRows []ccClusterRow
 				for rows.Next() {
-					var pcnt, sqft, topUC int
-					var acres, lat, lon float64
-					var useDescs, addrs, apns []string
-					var topCity, topURL, gj string
-					if rows.Scan(&pcnt, &sqft, &acres, &useDescs, &addrs, &apns, &topUC, &topCity, &topURL, &lat, &lon, &gj) != nil {
-						continue
+					var rRow ccClusterRow
+					if rows.Scan(&rRow.pcnt, &rRow.sqft, &rRow.acres, &rRow.useDescs, &rRow.addrs, &rRow.apns, &rRow.topUC, &rRow.topCity, &rRow.topURL, &rRow.lat, &rRow.lon, &rRow.gj) == nil {
+						ccRows = append(ccRows, rRow)
 					}
+				}
+				rows.Close()
+
+				ccCount := 0
+				for _, rRow := range ccRows {
+					pcnt, sqft, topUC := rRow.pcnt, rRow.sqft, rRow.topUC
+					acres, lat, lon := rRow.acres, rRow.lat, rRow.lon
+					useDescs, addrs, apns := rRow.useDescs, rRow.addrs, rRow.apns
+					topCity, topURL, gj := rRow.topCity, rRow.topURL, rRow.gj
 					meta, ok := contraCostaHighSignalUseCodes[topUC]
 					if !ok {
 						meta = ccUseCodeMeta{"Unserved Facility", "HSC § 116275", 20}
@@ -959,7 +971,6 @@ func (r *Runner) detectAndScoreCandidates(ctx context.Context, counties []string
 					})
 					ccCount++
 				}
-				rows.Close()
 				log.Printf("[triage] Track A (Contra Costa Assessor): %d unserved facility sites", ccCount)
 			}
 		}
@@ -1192,6 +1203,19 @@ func (r *Runner) detectAndScoreCandidates(ctx context.Context, counties []string
 			continue
 		}
 		_, _ = conn.Exec(ctx, `TRUNCATE TABLE tmp_blocks`)
+		_, _ = conn.Exec(ctx, `DROP INDEX IF EXISTS idx_tmp_blocks_g`)
+		bBatch := &pgx.Batch{}
+		flushBlocks := func() {
+			if bBatch.Len() == 0 {
+				return
+			}
+			br := conn.SendBatch(ctx, bBatch)
+			for i := 0; i < bBatch.Len(); i++ {
+				_, _ = br.Exec()
+			}
+			_ = br.Close()
+			bBatch = &pgx.Batch{}
+		}
 		for _, f := range feats {
 			if len(f.Geometry) == 0 || string(f.Geometry) == "null" {
 				continue
@@ -1201,13 +1225,18 @@ func (r *Runner) detectAndScoreCandidates(ctx context.Context, counties []string
 			if pop <= 0 && hu <= 0 {
 				continue
 			}
-			_, _ = conn.Exec(ctx, `
+			bBatch.Queue(`
 				INSERT INTO tmp_blocks (county, geoid, pop, hu, arealand, geom)
 				SELECT $1, $2, $3, $4, $5, g
 				FROM (SELECT ST_MakeValid(ST_SetSRID(ST_GeomFromGeoJSON($6), 4326)) AS g) s
 				WHERE NOT ST_IsEmpty(g)
 			`, county, triageStr(f.Properties, "GEOID"), pop, hu, triageFloat(f.Properties, "AREALAND"), string(f.Geometry))
+			if bBatch.Len() >= 500 {
+				flushBlocks()
+			}
 		}
+		flushBlocks()
+		_, _ = conn.Exec(ctx, `CREATE INDEX idx_tmp_blocks_g ON tmp_blocks USING GIST (geom); ANALYZE tmp_blocks;`)
 
 		// Spatial subtraction & DBSCAN clustering directly in PostGIS!
 		rows, qerr := conn.Query(ctx, `
@@ -1260,14 +1289,24 @@ func (r *Runner) detectAndScoreCandidates(ctx context.Context, counties []string
 		if reg := catalog.RegionForCounty(county); reg != nil {
 			regCode = reg.Code
 		}
-		cCount := 0
+		type tbClusterRow struct {
+			pop, hu, bcnt   int
+			acres, lat, lon float64
+			gj              string
+		}
+		var tbRows []tbClusterRow
 		for rows.Next() {
-			var pop, hu, bcnt int
-			var acres, lat, lon float64
-			var gj string
-			if rows.Scan(&pop, &hu, &bcnt, &acres, &lat, &lon, &gj) != nil {
-				continue
+			var rRow tbClusterRow
+			if rows.Scan(&rRow.pop, &rRow.hu, &rRow.bcnt, &rRow.acres, &rRow.lat, &rRow.lon, &rRow.gj) == nil {
+				tbRows = append(tbRows, rRow)
 			}
+		}
+		rows.Close()
+
+		cCount := 0
+		for _, rRow := range tbRows {
+			pop, hu := rRow.pop, rRow.hu
+			acres, lat, lon, gj := rRow.acres, rRow.lat, rRow.lon, rRow.gj
 			dens := math.Round((float64(hu)/math.Max(acres, 0.25))*100.0) / 100.0
 			ei := enrichGeom(gj)
 			reasons := []string{}
@@ -1356,7 +1395,6 @@ func (r *Runner) detectAndScoreCandidates(ctx context.Context, counties []string
 			})
 			cCount++
 		}
-		rows.Close()
 		log.Printf("[triage] Track B [%d/%d] %s: %d blocks fetched -> %d unserved clusters", ci+1, len(countyFilter), county, len(feats), cCount)
 	}
 
