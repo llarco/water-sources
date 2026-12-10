@@ -137,6 +137,116 @@ func (s *Server) handleVectorTile(w http.ResponseWriter, r *http.Request) {
 			)
 			SELECT COALESCE(ST_AsMVT(mvtgeom.*, 'public_wells', 4096, 'geom'), ''::bytea) FROM mvtgeom
 		`
+	case "plss_risk":
+		if z < 6 {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		query = `
+			WITH bounds AS (SELECT ST_TileEnvelope($1, $2, $3) AS geom3857),
+			mvtgeom AS (
+				SELECT
+					mtrs,
+					county,
+					region_code AS "regionCode",
+					domestic_wells AS "domesticWells",
+					combined_risk AS "combinedRisk",
+					wq_risk AS "wqRisk",
+					ws_risk AS "wsRisk",
+					ST_AsMVTGeom(ST_Transform(p.geom, 3857), bounds.geom3857, 4096, 64, true) AS geom
+				FROM plss_domestic_well_risk p, bounds
+				WHERE p.geom && ST_Transform(bounds.geom3857, 4326)
+				  AND p.combined_risk IN ('At-risk', 'Potentially At-risk')
+				LIMIT 4500
+			)
+			SELECT COALESCE(ST_AsMVT(mvtgeom.*, 'plss_risk', 4096, 'geom'), ''::bytea) FROM mvtgeom
+		`
+	case "ssws":
+		if z < 5 {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		query = `
+			WITH bounds AS (SELECT ST_TileEnvelope($1, $2, $3) AS geom3857),
+			mvtgeom AS (
+				SELECT
+					pwsid, name, county, region_code AS "regionCode",
+					connections, population, city, address,
+					combined_risk AS "combinedRisk", lat, lon,
+					ST_AsMVTGeom(ST_Transform(s.geom, 3857), bounds.geom3857, 4096, 64, true) AS geom
+				FROM state_small_water_systems s, bounds
+				WHERE s.geom && ST_Transform(bounds.geom3857, 4326)
+				LIMIT 2000
+			)
+			SELECT COALESCE(ST_AsMVT(mvtgeom.*, 'ssws', 4096, 'geom'), ''::bytea) FROM mvtgeom
+		`
+	case "triage_candidates":
+		if z < 5 {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		query = `
+			WITH bounds AS (SELECT ST_TileEnvelope($1, $2, $3) AS geom3857),
+			mvtgeom AS (
+				SELECT
+					candidate_id AS "candidateId",
+					name, county, region_code AS "regionCode",
+					priority_tier AS "priorityTier",
+					composite_score AS "compositeScore",
+					triage_bucket AS "triageBucket",
+					source_track AS "sourceTrack",
+					category, lat, lon,
+					ST_AsMVTGeom(ST_Transform(sc.geom, 3857), bounds.geom3857, 4096, 64, true) AS geom
+				FROM screening_candidates sc, bounds
+				WHERE sc.geom && ST_Transform(bounds.geom3857, 4326)
+				LIMIT 2500
+			)
+			SELECT COALESCE(ST_AsMVT(mvtgeom.*, 'triage_candidates', 4096, 'geom'), ''::bytea) FROM mvtgeom
+		`
+	case "triage_candidate_points":
+		if z < 5 {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		query = `
+			WITH bounds AS (SELECT ST_TileEnvelope($1, $2, $3) AS geom3857),
+			mvtgeom AS (
+				SELECT
+					candidate_id AS "candidateId",
+					name, county, region_code AS "regionCode",
+					priority_tier AS "priorityTier",
+					composite_score AS "compositeScore",
+					triage_bucket AS "triageBucket",
+					source_track AS "sourceTrack",
+					category, lat, lon,
+					ST_AsMVTGeom(ST_Transform(ST_SetSRID(ST_MakePoint(sc.lon, sc.lat), 4326), 3857), bounds.geom3857, 4096, 64, true) AS geom
+				FROM screening_candidates sc, bounds
+				WHERE ST_SetSRID(ST_MakePoint(sc.lon, sc.lat), 4326) && ST_Transform(bounds.geom3857, 4326)
+				LIMIT 2500
+			)
+			SELECT COALESCE(ST_AsMVT(mvtgeom.*, 'triage_candidate_points', 4096, 'geom'), ''::bytea) FROM mvtgeom
+		`
+	case "safer_risk_boundaries":
+		if z < 5 {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		query = `
+			WITH bounds AS (SELECT ST_TileEnvelope($1, $2, $3) AS geom3857),
+			mvtgeom AS (
+				SELECT
+					sb.pwsid, sb.water_system_name AS name, sb.county,
+					ws.safer_status AS "saferStatus",
+					COALESCE(ws.population, 0) AS population,
+					ST_AsMVTGeom(ST_Transform(sb.geom, 3857), bounds.geom3857, 4096, 64, true) AS geom
+				FROM service_boundaries sb
+				JOIN water_systems ws ON ws.pwsid = sb.pwsid
+				CROSS JOIN bounds
+				WHERE LOWER(ws.safer_status) IN ('failing', 'at-risk')
+				  AND sb.geom && ST_Transform(bounds.geom3857, 4326)
+			)
+			SELECT COALESCE(ST_AsMVT(mvtgeom.*, 'safer_risk_boundaries', 4096, 'geom'), ''::bytea) FROM mvtgeom
+		`
 	default:
 		http.Error(w, "unknown vector tile layer", http.StatusNotFound)
 		return

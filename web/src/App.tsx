@@ -4,6 +4,7 @@ import {
   ChevronDown,
   ChevronLeft,
   ChevronRight,
+  ChevronUp,
   Compass,
   Database,
   Droplets,
@@ -11,10 +12,12 @@ import {
   Loader2,
   LocateFixed,
   RefreshCw,
+  ShieldAlert,
 } from "lucide-react";
 import {
   fetchOverview,
   fetchStatus,
+  fetchTriageOverview,
   lookupAddress,
   lookupCoords,
   lookupPWSID,
@@ -22,10 +25,12 @@ import {
 import { FeatureDetailCard } from "./components/FeatureDetailCard";
 import { HighLevelFlowCard } from "./components/HighLevelFlowCard";
 import { LayerControls } from "./components/LayerControls";
+import { PotentialViolationsPanel } from "./components/PotentialViolationsPanel";
 import { SearchBar } from "./components/SearchBar";
 import { SupplyChainPanel } from "./components/SupplyChainPanel";
 import { WaterMap } from "./components/WaterMap";
 import type {
+  AppSection,
   BasemapId,
   LayerVisibility,
   LookupResponse,
@@ -33,6 +38,8 @@ import type {
   RegionSummary,
   SelectedMapItem,
   StatusResponse,
+  TriageLayerVisibility,
+  TriageOverviewResponse,
 } from "./types/water";
 
 function isInCoveredRegion(lat: number, lon: number): boolean {
@@ -50,6 +57,25 @@ export const App: React.FC = () => {
   const [selectedItem, setSelectedItem] = useState<SelectedMapItem | null>(null);
   const [userLocation, setUserLocation] = useState<{ lat: number; lon: number } | null>(null);
   const [activeRegion, setActiveRegion] = useState<string>("ALL");
+
+  // Top-level section ("sources" vs "violations")
+  const [appSection, setAppSection] = useState<AppSection>(() => {
+    const params = new URLSearchParams(window.location.search);
+    return params.get("view") === "violations" ? "violations" : "sources";
+  });
+  const [triageData, setTriageData] = useState<TriageOverviewResponse | null>(null);
+  const [triageLoading, setTriageLoading] = useState(false);
+  const [triageError, setTriageError] = useState<string | null>(null);
+  const [triageRegion, setTriageRegion] = useState<string>("ALL");
+  const [triageCounty, setTriageCounty] = useState<string>("ALL");
+  const [selectedCandidateId, setSelectedCandidateId] = useState<string | null>(null);
+  const [triageLayers, setTriageLayers] = useState<TriageLayerVisibility>({
+    candidates: true,
+    saferRisk: true,
+    ssws: true,
+    plssRisk: false,
+  });
+  const [mobileViolationsOpen, setMobileViolationsOpen] = useState(true);
 
   // Desktop sidebar state
   const [sidebarOpen, setSidebarOpen] = useState(true);
@@ -114,6 +140,51 @@ export const App: React.FC = () => {
     setFlyToTarget({ lat, lon, zoom, seq: Date.now() });
     // On mobile, collapse expanded detail sheet so the user sees the map fly to the feature
     setMobileSheet((prev) => (prev === "detail" ? "summary" : prev));
+    if (window.innerWidth < 1024) {
+      setMobileViolationsOpen(false);
+    }
+  }, []);
+
+  const handleSwitchSection = useCallback((section: AppSection) => {
+    setAppSection(section);
+    setSelectedItem(null);
+    const url = new URL(window.location.href);
+    if (section === "violations") {
+      url.searchParams.set("view", "violations");
+      setMobileViolationsOpen(true);
+    } else {
+      url.searchParams.delete("view");
+    }
+    window.history.replaceState({}, "", url.toString());
+  }, []);
+
+  // Load Potential Violations / Regulatory Triage overview whenever Violations section or filters change
+  useEffect(() => {
+    if (appSection !== "violations") return;
+    let cancelled = false;
+    setTriageLoading(true);
+    setTriageError(null);
+    fetchTriageOverview(triageRegion, triageCounty)
+      .then((res) => {
+        if (!cancelled) setTriageData(res);
+      })
+      .catch((err) => {
+        if (!cancelled) {
+          setTriageError(
+            err instanceof Error ? err.message : "Failed to load Potential Violations screening data",
+          );
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setTriageLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [appSection, triageRegion, triageCounty]);
+
+  const handleToggleTriageLayer = useCallback((key: keyof TriageLayerVisibility) => {
+    setTriageLayers((prev) => ({ ...prev, [key]: !prev[key] }));
   }, []);
 
   const runSearchAddress = useCallback(async (address: string, magicKey?: string) => {
@@ -154,6 +225,7 @@ export const App: React.FC = () => {
   }, []);
 
   const runSearchPWSID = useCallback(async (pwsid: string) => {
+    setAppSection("sources");
     setLoading(true);
     setError(null);
     setSelectedItem(null);
@@ -165,6 +237,7 @@ export const App: React.FC = () => {
       const url = new URL(window.location.href);
       url.searchParams.set("pwsid", pwsid);
       url.searchParams.delete("address");
+      url.searchParams.delete("view");
       window.history.replaceState({}, "", url.toString());
     } catch (err) {
       setError(err instanceof Error ? err.message : "System lookup failed");
@@ -281,12 +354,43 @@ export const App: React.FC = () => {
     });
   }, []);
 
+  const handleSelectTriageRegion = useCallback(
+    (code: string) => {
+      setTriageRegion(code);
+      setTriageCounty("ALL");
+      setSelectedCandidateId(null);
+      if (code === "ALL") {
+        setResetViewSeq((s) => s + 1);
+        return;
+      }
+      const reg = regions.find((r) => r.code === code);
+      if (reg) {
+        setFlyToTarget({
+          lat: reg.centerLat,
+          lon: reg.centerLon,
+          zoom: reg.defaultZoom,
+          seq: Date.now(),
+        });
+      }
+    },
+    [regions],
+  );
+
+  const handleSelectCandidateFromMap = useCallback((id: string) => {
+    setSelectedCandidateId(id);
+    setSidebarOpen(true);
+    setMobileViolationsOpen(true);
+  }, []);
+
   return (
     <div className="fixed inset-0 overflow-hidden bg-[#090d16]">
       {/* Full-bleed MapLibre GL JS Map */}
       <WaterMap
+        appSection={appSection}
         basemap={basemap}
         layers={layers}
+        triageLayers={triageLayers}
+        selectedCandidateId={selectedCandidateId}
         overview={overview}
         lookup={lookup}
         selectedItem={selectedItem}
@@ -297,6 +401,7 @@ export const App: React.FC = () => {
         onSelectItem={setSelectedItem}
         onMapClickLookup={(lat, lon) => runSearchCoords(lat, lon)}
         onSelectPWSID={runSearchPWSID}
+        onSelectCandidateId={handleSelectCandidateFromMap}
       />
 
       {/* Mobile Top Floating Bar (compact pill on left + Map button on right) */}
@@ -358,8 +463,12 @@ export const App: React.FC = () => {
           onClick={() => setSidebarOpen(true)}
           className="absolute left-3 top-3 z-30 hidden items-center gap-2 rounded-xl border border-slate-700/80 bg-slate-950/90 px-3 py-2 text-xs font-semibold text-white shadow-xl backdrop-blur-xl hover:bg-slate-900 lg:inline-flex"
         >
-          <Droplets className="h-4 w-4 text-sky-400" />
-          <span>Water Sources</span>
+          {appSection === "violations" ? (
+            <ShieldAlert className="h-4 w-4 text-amber-400" />
+          ) : (
+            <Droplets className="h-4 w-4 text-sky-400" />
+          )}
+          <span>{appSection === "violations" ? "Potential Violations" : "Water Sources"}</span>
           <ChevronRight className="h-4 w-4 text-slate-400" />
         </button>
       )}
@@ -423,22 +532,76 @@ export const App: React.FC = () => {
             </div>
           </div>
 
-          <div className="border-b border-slate-800/80 px-4 py-3">
-            <SearchBar
-              value={queryText}
-              loading={loading}
-              locating={locating}
-              dropdownDirection="down"
-              onChange={setQueryText}
-              onSearchAddress={runSearchAddress}
-              onSelectCoords={runSearchCoords}
-              onSelectPWSID={runSearchPWSID}
-              onUseMyLocation={() => requestUserLocation(true)}
-            />
+          {/* Top-level Section Switcher: Water Sources vs Potential Violations */}
+          <div className="border-b border-slate-800/80 px-4 py-2">
+            <div className="grid grid-cols-2 gap-1.5 rounded-xl border border-slate-800 bg-slate-950/85 p-1">
+              <button
+                type="button"
+                onClick={() => handleSwitchSection("sources")}
+                className={`flex items-center justify-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[11px] font-semibold transition ${
+                  appSection === "sources"
+                    ? "bg-sky-500/20 text-sky-200 shadow-sm ring-1 ring-sky-400/40"
+                    : "text-slate-400 hover:bg-slate-900 hover:text-slate-200"
+                }`}
+              >
+                <Droplets className="h-3.5 w-3.5" />
+                Water Sources
+              </button>
+              <button
+                type="button"
+                onClick={() => handleSwitchSection("violations")}
+                className={`flex items-center justify-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[11px] font-semibold transition ${
+                  appSection === "violations"
+                    ? "bg-amber-500/20 text-amber-200 shadow-sm ring-1 ring-amber-400/45"
+                    : "text-slate-400 hover:bg-slate-900 hover:text-slate-200"
+                }`}
+              >
+                <ShieldAlert className="h-3.5 w-3.5" />
+                Potential Violations
+              </button>
+            </div>
           </div>
 
+          {appSection === "sources" && (
+            <div className="border-b border-slate-800/80 px-4 py-3">
+              <SearchBar
+                value={queryText}
+                loading={loading}
+                locating={locating}
+                dropdownDirection="down"
+                onChange={setQueryText}
+                onSearchAddress={runSearchAddress}
+                onSelectCoords={runSearchCoords}
+                onSelectPWSID={runSearchPWSID}
+                onUseMyLocation={() => requestUserLocation(true)}
+              />
+            </div>
+          )}
+
           <div className="water-scroll flex-1 overflow-y-auto px-4 py-3">
-            {status?.ingestRunning && (
+            {appSection === "violations" ? (
+              <PotentialViolationsPanel
+                data={triageData}
+                loading={triageLoading}
+                error={triageError}
+                regionsMeta={regions}
+                selectedRegion={triageRegion}
+                selectedCounty={triageCounty}
+                selectedCandidateId={selectedCandidateId}
+                triageLayers={triageLayers}
+                onSelectRegion={handleSelectTriageRegion}
+                onSelectCounty={(c) => {
+                  setTriageCounty(c);
+                  setSelectedCandidateId(null);
+                }}
+                onSelectCandidateId={setSelectedCandidateId}
+                onToggleTriageLayer={handleToggleTriageLayer}
+                onFlyTo={handleFlyTo}
+                onInspectPWSID={runSearchPWSID}
+              />
+            ) : (
+              <>
+                {status?.ingestRunning && (
               <div className="mb-3 flex items-center gap-2.5 rounded-xl border border-sky-500/35 bg-sky-500/10 p-3 text-xs text-sky-200">
                 <Loader2 className="h-4 w-4 shrink-0 animate-spin text-sky-400" />
                 <div>
@@ -626,6 +789,8 @@ export const App: React.FC = () => {
                 </div>
               </div>
             )}
+              </>
+            )}
           </div>
 
           <div className="flex items-center justify-between border-t border-slate-800/90 px-4 py-2 text-[10px] text-slate-400">
@@ -663,6 +828,10 @@ export const App: React.FC = () => {
           <button
             type="button"
             onClick={() => {
+              if (appSection === "violations") {
+                setMobileViolationsOpen((v) => !v);
+                return;
+              }
               if (!lookup) return;
               setMobileSheet((s) => (s === "detail" ? "summary" : "detail"));
             }}
@@ -672,8 +841,98 @@ export const App: React.FC = () => {
             <span className="h-1 w-10 rounded-full bg-slate-600/80" />
           </button>
 
+          {/* Mobile Section Switcher */}
+          <div className="px-4 pb-2">
+            <div className="grid grid-cols-2 gap-1 rounded-xl border border-slate-800 bg-slate-950/90 p-0.5">
+              <button
+                type="button"
+                onClick={() => handleSwitchSection("sources")}
+                className={`flex touch-manipulation items-center justify-center gap-1.5 rounded-lg px-2 py-1 text-[11px] font-semibold transition ${
+                  appSection === "sources"
+                    ? "bg-sky-500/20 text-sky-200 ring-1 ring-sky-400/40"
+                    : "text-slate-400"
+                }`}
+              >
+                <Droplets className="h-3.5 w-3.5" />
+                Water Sources
+              </button>
+              <button
+                type="button"
+                onClick={() => handleSwitchSection("violations")}
+                className={`flex touch-manipulation items-center justify-center gap-1.5 rounded-lg px-2 py-1 text-[11px] font-semibold transition ${
+                  appSection === "violations"
+                    ? "bg-amber-500/20 text-amber-200 ring-1 ring-amber-400/45"
+                    : "text-slate-400"
+                }`}
+              >
+                <ShieldAlert className="h-3.5 w-3.5" />
+                Potential Violations
+              </button>
+            </div>
+          </div>
+
+          {/* MOBILE POTENTIAL VIOLATIONS VIEW */}
+          {appSection === "violations" && (
+            <>
+              <div className="flex items-center justify-between gap-2 border-b border-slate-800/80 px-4 pb-2">
+                <div className="min-w-0">
+                  <div className="truncate text-xs font-bold text-white">
+                    {selectedCandidateId
+                      ? `Inspecting ${selectedCandidateId}`
+                      : "Potential Water Violations"}
+                  </div>
+                  <div className="truncate text-[10px] text-slate-400">
+                    {triageData
+                      ? `${triageData.summary.totalCandidates.toLocaleString()} flagged · ${triageData.summary.failingPwsCount} SAFER failing`
+                      : "SWRCB Regions 2, 3 & 5 screening"}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setMobileViolationsOpen((v) => !v)}
+                  className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-amber-500/40 bg-amber-500/15 px-2.5 py-1 text-[11px] font-semibold text-amber-200"
+                >
+                  {mobileViolationsOpen ? (
+                    <>
+                      <ChevronDown className="h-3.5 w-3.5" />
+                      Map
+                    </>
+                  ) : (
+                    <>
+                      <ChevronUp className="h-3.5 w-3.5" />
+                      Queue
+                    </>
+                  )}
+                </button>
+              </div>
+              {mobileViolationsOpen && (
+                <div className="water-scroll safe-bottom max-h-[64dvh] flex-1 overflow-y-auto px-4 py-3">
+                  <PotentialViolationsPanel
+                    data={triageData}
+                    loading={triageLoading}
+                    error={triageError}
+                    regionsMeta={regions}
+                    selectedRegion={triageRegion}
+                    selectedCounty={triageCounty}
+                    selectedCandidateId={selectedCandidateId}
+                    triageLayers={triageLayers}
+                    onSelectRegion={handleSelectTriageRegion}
+                    onSelectCounty={(c) => {
+                      setTriageCounty(c);
+                      setSelectedCandidateId(null);
+                    }}
+                    onSelectCandidateId={setSelectedCandidateId}
+                    onToggleTriageLayer={handleToggleTriageLayer}
+                    onFlyTo={handleFlyTo}
+                    onInspectPWSID={runSearchPWSID}
+                  />
+                </div>
+              )}
+            </>
+          )}
+
           {/* STATE 1: Initial / Change Address Bottom Box */}
-          {(!lookup || mobileSheet === "search") && (
+          {appSection === "sources" && (!lookup || mobileSheet === "search") && (
             <div className="safe-bottom space-y-2.5 px-4 pb-3 pt-1">
               <div className="flex items-center justify-between">
                 <h2 className="text-xs font-bold text-white">
@@ -761,7 +1020,7 @@ export const App: React.FC = () => {
           )}
 
           {/* STATE 2: Compact High-Level Flow Summary (Map stays prominently visible!) */}
-          {lookup && mobileSheet === "summary" && (
+          {appSection === "sources" && lookup && mobileSheet === "summary" && (
             <div className="safe-bottom px-4 pb-3 pt-1">
               {error && (
                 <div className="mb-2 flex items-start gap-2 rounded-xl border border-rose-500/35 bg-rose-500/10 px-2.5 py-1.5 text-[11px] text-rose-200">
@@ -780,7 +1039,7 @@ export const App: React.FC = () => {
           )}
 
           {/* STATE 3: Expanded Full Details Sheet */}
-          {lookup && mobileSheet === "detail" && (
+          {appSection === "sources" && lookup && mobileSheet === "detail" && (
             <>
               <div className="flex items-center justify-between gap-2 border-b border-slate-800/90 px-4 pb-2.5 pt-0.5">
                 <div className="min-w-0">

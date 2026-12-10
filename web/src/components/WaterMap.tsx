@@ -2,17 +2,22 @@ import React, { useEffect, useRef } from "react";
 import maplibregl, { type StyleSpecification } from "maplibre-gl";
 import { vectorTileTemplate } from "../api/water";
 import type {
+  AppSection,
   BasemapId,
   GeoJSONCollection,
   LayerVisibility,
   LookupResponse,
   OverviewResponse,
   SelectedMapItem,
+  TriageLayerVisibility,
 } from "../types/water";
 
 interface WaterMapProps {
+  appSection: AppSection;
   basemap: BasemapId;
   layers: LayerVisibility;
+  triageLayers: TriageLayerVisibility;
+  selectedCandidateId: string | null;
   overview: OverviewResponse | null;
   lookup: LookupResponse | null;
   selectedItem: SelectedMapItem | null;
@@ -23,6 +28,7 @@ interface WaterMapProps {
   onSelectItem: (item: SelectedMapItem | null) => void;
   onMapClickLookup: (lat: number, lon: number) => void;
   onSelectPWSID: (pwsid: string) => void;
+  onSelectCandidateId?: (id: string) => void;
 }
 
 const EMPTY_FC: GeoJSONCollection = { type: "FeatureCollection", features: [] };
@@ -148,8 +154,11 @@ function filterFeaturesByVisibility(
 }
 
 export const WaterMap: React.FC<WaterMapProps> = ({
+  appSection,
   basemap,
   layers,
+  triageLayers,
+  selectedCandidateId,
   overview,
   lookup,
   selectedItem,
@@ -160,6 +169,7 @@ export const WaterMap: React.FC<WaterMapProps> = ({
   onSelectItem,
   onMapClickLookup,
   onSelectPWSID,
+  onSelectCandidateId,
 }) => {
   const containerRef = useRef<HTMLDivElement>(null);
   const mapRef = useRef<maplibregl.Map | null>(null);
@@ -169,32 +179,75 @@ export const WaterMap: React.FC<WaterMapProps> = ({
   const styleLoadedRef = useRef(false);
   const refreshMainsRef = useRef<(() => void) | null>(null);
 
-  const callbacksRef = useRef({ onSelectItem, onMapClickLookup, onSelectPWSID });
-  callbacksRef.current = { onSelectItem, onMapClickLookup, onSelectPWSID };
+  const callbacksRef = useRef({
+    onSelectItem,
+    onMapClickLookup,
+    onSelectPWSID,
+    onSelectCandidateId,
+  });
+  callbacksRef.current = {
+    onSelectItem,
+    onMapClickLookup,
+    onSelectPWSID,
+    onSelectCandidateId,
+  };
 
-  const dataRef = useRef({ overview, lookup, layers, selectedItem, userLocation });
-  dataRef.current = { overview, lookup, layers, selectedItem, userLocation };
+  const dataRef = useRef({
+    appSection,
+    overview,
+    lookup,
+    layers,
+    triageLayers,
+    selectedCandidateId,
+    selectedItem,
+    userLocation,
+  });
+  dataRef.current = {
+    appSection,
+    overview,
+    lookup,
+    layers,
+    triageLayers,
+    selectedCandidateId,
+    selectedItem,
+    userLocation,
+  };
 
   const syncDataToMap = () => {
     const map = mapRef.current;
     if (!map || !styleLoadedRef.current) return;
 
-    const { overview: ov, lookup: lk, layers: vis } = dataRef.current;
+    const {
+      appSection: section,
+      overview: ov,
+      lookup: lk,
+      layers: vis,
+      triageLayers: tVis,
+      selectedCandidateId: selCandId,
+    } = dataRef.current;
+    const isViolations = section === "violations";
 
     const boundariesFC = vis.serviceBoundaries
-      ? (lk ? lk.mapLayers.serviceBoundaries : ov?.serviceBoundaries ?? EMPTY_FC)
+      ? (isViolations
+          ? ov?.serviceBoundaries ?? EMPTY_FC
+          : lk
+            ? lk.mapLayers.serviceBoundaries
+            : ov?.serviceBoundaries ?? EMPTY_FC)
       : EMPTY_FC;
 
-    const aqueductsFC = vis.aqueducts
-      ? (lk ? lk.mapLayers.aqueducts : ov?.aqueducts ?? EMPTY_FC)
-      : EMPTY_FC;
+    const aqueductsFC =
+      !isViolations && vis.aqueducts
+        ? (lk ? lk.mapLayers.aqueducts : ov?.aqueducts ?? EMPTY_FC)
+        : EMPTY_FC;
 
     const bgCanalsFC =
-      vis.backgroundCanals && lk ? lk.mapLayers.backgroundCanals : EMPTY_FC;
+      !isViolations && vis.backgroundCanals && lk ? lk.mapLayers.backgroundCanals : EMPTY_FC;
 
-    const rawFeatures = lk
-      ? lk.mapLayers.waterFeatures
-      : ov?.waterFeatures ?? EMPTY_FC;
+    const rawFeatures = isViolations
+      ? EMPTY_FC
+      : lk
+        ? lk.mapLayers.waterFeatures
+        : ov?.waterFeatures ?? EMPTY_FC;
     const featuresFC = filterFeaturesByVisibility(rawFeatures, vis);
 
     const setSrc = (id: string, fc: GeoJSONCollection) => {
@@ -203,7 +256,7 @@ export const WaterMap: React.FC<WaterMapProps> = ({
     };
 
     setSrc("service-boundaries", boundariesFC);
-    setSrc("lookup-gw-basin", lk?.mapLayers.groundwaterBasin ?? EMPTY_FC);
+    setSrc("lookup-gw-basin", !isViolations ? lk?.mapLayers.groundwaterBasin ?? EMPTY_FC : EMPTY_FC);
     setSrc("background-canals", bgCanalsFC);
     setSrc("aqueducts", aqueductsFC);
     setSrc("water-features", featuresFC);
@@ -214,17 +267,36 @@ export const WaterMap: React.FC<WaterMapProps> = ({
         map.setLayoutProperty(layerId, "visibility", visible ? "visible" : "none");
       }
     };
-    setVis("water-mains-local", vis.waterMains);
-    setVis("water-mains-feeder", vis.waterMains);
-    setVis("gw-basins-fill", vis.groundwaterBasins);
-    setVis("gw-basins-line", vis.groundwaterBasins);
+    setVis("water-mains-local", !isViolations && vis.waterMains);
+    setVis("water-mains-feeder", !isViolations && vis.waterMains);
+    setVis("gw-basins-fill", !isViolations && vis.groundwaterBasins);
+    setVis("gw-basins-line", !isViolations && vis.groundwaterBasins);
+
+    // Potential Violations / Regulatory Screening MVT vector tile layers
+    setVis("plss-risk-fill", isViolations && tVis.plssRisk);
+    setVis("plss-risk-line", isViolations && tVis.plssRisk);
+    setVis("safer-risk-fill", isViolations && tVis.saferRisk);
+    setVis("safer-risk-outline", isViolations && tVis.saferRisk);
+    setVis("ssws-dot", isViolations && tVis.ssws);
+    setVis("triage-candidates-fill", isViolations && tVis.candidates);
+    setVis("triage-candidates-outline", isViolations && tVis.candidates);
+    setVis("triage-candidates-pin", isViolations && tVis.candidates);
+    setVis("triage-candidates-selected", isViolations && tVis.candidates && Boolean(selCandId));
+    if (map.getLayer("triage-candidates-selected")) {
+      map.setFilter("triage-candidates-selected", [
+        "==",
+        ["get", "candidateId"],
+        selCandId ?? "",
+      ]);
+    }
 
     // Environmental / Military Cleanup Sites (EPA Superfund NPL, USACE FUDS, DTSC EnviroStor, EPA DoD PFAS)
-    const envRaw = vis.environmentalSites
-      ? (ov?.environmentalSites?.features?.length
-          ? ov.environmentalSites
-          : lk?.mapLayers.environmentalSites ?? EMPTY_FC)
-      : EMPTY_FC;
+    const envRaw =
+      !isViolations && vis.environmentalSites
+        ? (ov?.environmentalSites?.features?.length
+            ? ov.environmentalSites
+            : lk?.mapLayers.environmentalSites ?? EMPTY_FC)
+        : EMPTY_FC;
     const envPolys: GeoJSONCollection = {
       type: "FeatureCollection",
       features: envRaw.features.filter(
@@ -238,7 +310,7 @@ export const WaterMap: React.FC<WaterMapProps> = ({
     setSrc("env-sites-polygons", envPolys);
     setSrc("env-sites-points", envPts);
 
-    const pfasFC = vis.pfasLayer ? (ov?.pfasPoints ?? EMPTY_FC) : EMPTY_FC;
+    const pfasFC = !isViolations && vis.pfasLayer ? (ov?.pfasPoints ?? EMPTY_FC) : EMPTY_FC;
     setSrc("pfas-points", pfasFC);
 
     // User GPS blue dot (when location detected and not duplicating the lookup pin)
@@ -247,7 +319,7 @@ export const WaterMap: React.FC<WaterMapProps> = ({
       userMarkerRef.current = null;
     }
     const ul = dataRef.current.userLocation;
-    if (ul && !lk) {
+    if (ul && !lk && !isViolations) {
       const uEl = document.createElement("div");
       uEl.className = "relative flex items-center justify-center";
       uEl.innerHTML = `
@@ -264,7 +336,7 @@ export const WaterMap: React.FC<WaterMapProps> = ({
       addressMarkerRef.current.remove();
       addressMarkerRef.current = null;
     }
-    if (lk && lk.query.lat && lk.query.lon) {
+    if (!isViolations && lk && lk.query.lat && lk.query.lon) {
       const el = document.createElement("div");
       el.className = "relative flex items-center justify-center";
       el.innerHTML = `
@@ -767,6 +839,222 @@ export const WaterMap: React.FC<WaterMapProps> = ({
         "text-halo-width": 1.6,
       },
     });
+
+    // 5. Potential Violations & Regulatory Screening PostGIS MVT Layers (visible in "violations" section)
+    map.addSource("plss-risk-mvt", {
+      type: "vector",
+      tiles: [vectorTileTemplate("plss_risk")],
+      minzoom: 6,
+      maxzoom: 14,
+    });
+    map.addLayer({
+      id: "plss-risk-fill",
+      type: "fill",
+      source: "plss-risk-mvt",
+      "source-layer": "plss_risk",
+      layout: { visibility: "none" },
+      paint: {
+        "fill-color": [
+          "case",
+          ["==", ["get", "combinedRisk"], "At-risk"],
+          "#ef4444",
+          "#f97316",
+        ],
+        "fill-opacity": [
+          "case",
+          ["==", ["get", "combinedRisk"], "At-risk"],
+          0.26,
+          0.16,
+        ],
+      },
+    });
+    map.addLayer({
+      id: "plss-risk-line",
+      type: "line",
+      source: "plss-risk-mvt",
+      "source-layer": "plss_risk",
+      layout: { visibility: "none" },
+      paint: {
+        "line-color": [
+          "case",
+          ["==", ["get", "combinedRisk"], "At-risk"],
+          "#f87171",
+          "#fb923c",
+        ],
+        "line-width": 0.9,
+        "line-opacity": 0.45,
+      },
+    });
+
+    map.addSource("safer-risk-mvt", {
+      type: "vector",
+      tiles: [vectorTileTemplate("safer_risk_boundaries")],
+      minzoom: 5,
+      maxzoom: 14,
+    });
+    map.addLayer({
+      id: "safer-risk-fill",
+      type: "fill",
+      source: "safer-risk-mvt",
+      "source-layer": "safer_risk_boundaries",
+      layout: { visibility: "none" },
+      paint: {
+        "fill-color": [
+          "case",
+          ["==", ["downcase", ["coalesce", ["get", "saferStatus"], ""]], "failing"],
+          "#dc2626",
+          "#d97706",
+        ],
+        "fill-opacity": 0.34,
+      },
+    });
+    map.addLayer({
+      id: "safer-risk-outline",
+      type: "line",
+      source: "safer-risk-mvt",
+      "source-layer": "safer_risk_boundaries",
+      layout: { visibility: "none" },
+      paint: {
+        "line-color": [
+          "case",
+          ["==", ["downcase", ["coalesce", ["get", "saferStatus"], ""]], "failing"],
+          "#fb7185",
+          "#fbbf24",
+        ],
+        "line-width": 1.8,
+        "line-opacity": 0.92,
+      },
+    });
+
+    map.addSource("ssws-mvt", {
+      type: "vector",
+      tiles: [vectorTileTemplate("ssws")],
+      minzoom: 5,
+      maxzoom: 15,
+    });
+    map.addLayer({
+      id: "ssws-dot",
+      type: "circle",
+      source: "ssws-mvt",
+      "source-layer": "ssws",
+      layout: { visibility: "none" },
+      paint: {
+        "circle-radius": ["interpolate", ["linear"], ["zoom"], 6, 3.2, 11, 5.5, 14, 7],
+        "circle-color": "#14b8a6",
+        "circle-stroke-color": "#042f2e",
+        "circle-stroke-width": 1.6,
+        "circle-opacity": 0.92,
+      },
+    });
+
+    map.addSource("triage-candidates-mvt", {
+      type: "vector",
+      tiles: [vectorTileTemplate("triage_candidates")],
+      minzoom: 5,
+      maxzoom: 15,
+    });
+    map.addLayer({
+      id: "triage-candidates-fill",
+      type: "fill",
+      source: "triage-candidates-mvt",
+      "source-layer": "triage_candidates",
+      layout: { visibility: "none" },
+      paint: {
+        "fill-color": [
+          "match",
+          ["get", "priorityTier"],
+          "High",
+          "#ef4444",
+          "Medium",
+          "#f59e0b",
+          "#38bdf8",
+        ],
+        "fill-opacity": 0.32,
+      },
+    });
+    map.addLayer({
+      id: "triage-candidates-outline",
+      type: "line",
+      source: "triage-candidates-mvt",
+      "source-layer": "triage_candidates",
+      layout: { visibility: "none" },
+      paint: {
+        "line-color": [
+          "match",
+          ["get", "priorityTier"],
+          "High",
+          "#fca5a5",
+          "Medium",
+          "#fcd34d",
+          "#7dd3fc",
+        ],
+        "line-width": 1.8,
+        "line-opacity": 0.92,
+      },
+    });
+
+    map.addSource("triage-candidate-points-mvt", {
+      type: "vector",
+      tiles: [vectorTileTemplate("triage_candidate_points")],
+      minzoom: 5,
+      maxzoom: 15,
+    });
+    map.addLayer({
+      id: "triage-candidates-pin",
+      type: "circle",
+      source: "triage-candidate-points-mvt",
+      "source-layer": "triage_candidate_points",
+      layout: { visibility: "none" },
+      paint: {
+        "circle-radius": [
+          "interpolate",
+          ["linear"],
+          ["zoom"],
+          5.5,
+          ["case", ["==", ["get", "priorityTier"], "High"], 4.8, 3.4],
+          10,
+          ["case", ["==", ["get", "priorityTier"], "High"], 7.5, 5.5],
+          14,
+          ["case", ["==", ["get", "priorityTier"], "High"], 9.5, 7.2],
+        ],
+        "circle-color": [
+          "match",
+          ["get", "priorityTier"],
+          "High",
+          "#ef4444",
+          "Medium",
+          "#f59e0b",
+          "#38bdf8",
+        ],
+        "circle-stroke-color": [
+          "case",
+          ["==", ["get", "triageBucket"], "SABL Boundary Gap Check"],
+          "#fde68a",
+          "#090d16",
+        ],
+        "circle-stroke-width": [
+          "case",
+          ["==", ["get", "triageBucket"], "SABL Boundary Gap Check"],
+          2.2,
+          1.8,
+        ],
+        "circle-opacity": 0.94,
+      },
+    });
+    map.addLayer({
+      id: "triage-candidates-selected",
+      type: "circle",
+      source: "triage-candidate-points-mvt",
+      "source-layer": "triage_candidate_points",
+      filter: ["==", ["get", "candidateId"], ""],
+      layout: { visibility: "none" },
+      paint: {
+        "circle-radius": 13,
+        "circle-color": "rgba(255, 255, 255, 0.14)",
+        "circle-stroke-color": "#ffffff",
+        "circle-stroke-width": 2.8,
+      },
+    });
   };
 
   // Register interactive handlers ONCE per MapLibre instance (survives all basemap switches cleanly)
@@ -899,11 +1187,104 @@ export const WaterMap: React.FC<WaterMapProps> = ({
       });
     }
 
+    // Hover tooltips for Potential Violations layers (candidates, SAFER Failing/At-Risk, SSWS)
+    for (const cLayer of ["triage-candidates-pin", "triage-candidates-fill"]) {
+      map.on("mouseenter", cLayer, (e) => {
+        map.getCanvas().style.cursor = "pointer";
+        const feat = e.features?.[0];
+        if (!feat) return;
+        const p = feat.properties ?? {};
+        const tier = String(p.priorityTier ?? "Low");
+        const color = tier === "High" ? "#f87171" : tier === "Medium" ? "#fbbf24" : "#38bdf8";
+        hoverPopup
+          .setLngLat(e.lngLat)
+          .setHTML(
+            `<div class="flex items-center gap-1.5">
+               <span style="background:${color}" class="inline-block h-2 w-2 rounded-full"></span>
+               <span class="text-[10px] font-semibold uppercase tracking-wider text-slate-300">${tier} Priority · Score ${p.compositeScore ?? ""}</span>
+             </div>
+             <div class="mt-0.5 text-xs font-semibold text-white">${p.name ?? p.candidateId ?? ""}</div>
+             <div class="text-[10px] text-slate-400">${p.triageBucket ?? ""} · ${p.county ?? ""}</div>`,
+          )
+          .addTo(map);
+      });
+      map.on("mouseleave", cLayer, () => {
+        map.getCanvas().style.cursor = "";
+        hoverPopup.remove();
+      });
+    }
+
+    map.on("mouseenter", "ssws-dot", (e) => {
+      map.getCanvas().style.cursor = "pointer";
+      const feat = e.features?.[0];
+      if (!feat) return;
+      const p = feat.properties ?? {};
+      hoverPopup
+        .setLngLat(e.lngLat)
+        .setHTML(
+          `<div class="text-[10px] font-semibold uppercase tracking-wider text-teal-300">State Small Water System (SSWS)</div>
+           <div class="mt-0.5 text-xs font-semibold text-white">${p.name ?? ""}</div>
+           <div class="text-[10px] text-slate-400">${p.county ?? ""}${p.connections ? ` · ${p.connections} conn` : ""}${p.combinedRisk ? ` · Risk: ${p.combinedRisk}` : ""}</div>`,
+        )
+        .addTo(map);
+    });
+    map.on("mouseleave", "ssws-dot", () => {
+      map.getCanvas().style.cursor = "";
+      hoverPopup.remove();
+    });
+
+    map.on("mouseenter", "safer-risk-fill", (e) => {
+      map.getCanvas().style.cursor = "pointer";
+      const feat = e.features?.[0];
+      if (!feat) return;
+      const p = feat.properties ?? {};
+      const statusText = String(p.saferStatus ?? "At-Risk");
+      const badgeColor = statusText.toLowerCase() === "failing" ? "#fb7185" : "#fbbf24";
+      hoverPopup
+        .setLngLat(e.lngLat)
+        .setHTML(
+          `<div class="flex items-center gap-1.5">
+             <span style="background:${badgeColor}" class="inline-block h-2 w-2 rounded-full"></span>
+             <span class="text-[10px] font-semibold uppercase tracking-wider text-rose-200">SAFER ${statusText}</span>
+           </div>
+           <div class="mt-0.5 text-xs font-semibold text-white">${p.name ?? ""}</div>
+           <div class="text-[10px] text-slate-400">${p.pwsid ?? ""} · ${p.county ?? ""}${p.population ? ` · Pop ${Number(p.population).toLocaleString()}` : ""}</div>`,
+        )
+        .addTo(map);
+    });
+    map.on("mouseleave", "safer-risk-fill", () => {
+      map.getCanvas().style.cursor = "";
+      hoverPopup.remove();
+    });
+
     // Water mains & groundwater basins are now served natively via PostGIS ST_AsMVT vector tiles.
     refreshMainsRef.current = null;
 
-    // Click handlers (priority: water-feature -> env-points -> pfas -> aqueduct -> water-main -> env-poly -> boundary)
+    // Click handlers (priority: violations candidates -> water-feature -> env-points -> pfas -> aqueduct -> water-main -> env-poly -> boundary)
     map.on("click", (e) => {
+      if (dataRef.current.appSection === "violations") {
+        const candFeatures = queryLayers(e.point, [
+          "triage-candidates-pin",
+          "triage-candidates-fill",
+        ]);
+        if (candFeatures.length > 0) {
+          const cid = String(candFeatures[0].properties?.candidateId ?? "");
+          if (cid) {
+            callbacksRef.current.onSelectCandidateId?.(cid);
+            return;
+          }
+        }
+        const saferFeatures = queryLayers(e.point, ["safer-risk-fill"]);
+        if (saferFeatures.length > 0) {
+          const pwsid = String(saferFeatures[0].properties?.pwsid ?? "");
+          if (pwsid) {
+            callbacksRef.current.onSelectPWSID(pwsid);
+            return;
+          }
+        }
+        return;
+      }
+
       const pointFeatures = queryLayers(e.point, ["water-features-dot", "water-features-halo"]);
       if (pointFeatures.length > 0) {
         const p = pointFeatures[0].properties ?? {};
@@ -1171,11 +1552,11 @@ export const WaterMap: React.FC<WaterMapProps> = ({
     map.setStyle(buildBasemapStyle(basemap), { diff: false });
   }, [basemap]);
 
-  // Sync GeoJSON data & visibility whenever overview / lookup / layers / userLocation change
+  // Sync GeoJSON data & visibility whenever overview / lookup / layers / triage state change
   useEffect(() => {
     syncDataToMap();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [overview, lookup, layers, userLocation]);
+  }, [appSection, overview, lookup, layers, triageLayers, selectedCandidateId, userLocation]);
 
   // Auto fit bounds when a new lookup arrives or fitBounds button is pressed
   useEffect(() => {

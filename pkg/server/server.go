@@ -103,6 +103,9 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/suggest", s.handleSuggest)
 	mux.HandleFunc("GET /api/mains", s.handleWaterMains)
 	mux.HandleFunc("GET /api/tiles/{layer}/{z}/{x}/{y}", s.handleVectorTile)
+	mux.HandleFunc("GET /api/triage/overview", s.handleTriageOverview)
+	mux.HandleFunc("GET /api/triage/candidates/{id}", s.handleTriageCandidateDetail)
+	mux.HandleFunc("GET /api/triage/candidates/{id}/naip.jpg", s.handleTriageCandidateNAIP)
 	mux.HandleFunc("POST /api/ingest", s.handleTriggerIngest)
 	mux.HandleFunc("/", s.handleSPA)
 
@@ -1073,6 +1076,28 @@ func (s *Server) handleTriggerIngest(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]any{
 			"status": "completed",
 			"result": res,
+		})
+		return
+	}
+	if only == "triage" {
+		counties := s.ingestCounties
+		if raw := strings.TrimSpace(r.URL.Query().Get("counties")); raw != "" {
+			counties = ingest.ParseCounties(raw)
+		}
+		go func() {
+			res, err := s.ingestor.RunTriageOnly(context.Background(), counties)
+			if err != nil {
+				log.Printf("[api/ingest] background triage screening failed: %v", err)
+				return
+			}
+			log.Printf("[api/ingest] background triage screening completed: %+v", res)
+			s.InvalidateCaches()
+			s.WarmCache(context.Background())
+		}()
+		writeJSON(w, http.StatusAccepted, map[string]any{
+			"status":   "started",
+			"only":     "triage",
+			"counties": counties,
 		})
 		return
 	}

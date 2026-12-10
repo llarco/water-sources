@@ -1,6 +1,8 @@
 package ingest
 
 import (
+	"image"
+	"image/color"
 	"strings"
 	"testing"
 )
@@ -81,5 +83,38 @@ func TestDSODReservoirFiltering(t *testing.T) {
 	}
 	if isPublicWaterReservoir("Central Contra Costa Sanitary District", "District", "Clearwell Phase 2") {
 		t.Fatalf("expected sanitary district pond to be filtered out")
+	}
+}
+
+func TestAnalyzeNAIPImageAndCompositeScore(t *testing.T) {
+	// Synthetic 320x320 aerial chip with a bright white circular tank (~10 m diameter) on dark ground.
+	img := image.NewRGBA(image.Rect(0, 0, 320, 320))
+	for y := 0; y < 320; y++ {
+		for x := 0; x < 320; x++ {
+			img.SetRGBA(x, y, color.RGBA{R: 50, G: 65, B: 45, A: 255})
+		}
+	}
+	cx, cy, rad := 160, 160, 8 // ~11 m diameter at 0.69 m/px (220 m window)
+	for y := cy - rad; y <= cy+rad; y++ {
+		for x := cx - rad; x <= cx+rad; x++ {
+			if (x-cx)*(x-cx)+(y-cy)*(y-cy) <= rad*rad {
+				img.SetRGBA(x, y, color.RGBA{R: 235, G: 235, B: 232, A: 255})
+			}
+		}
+	}
+	m := AnalyzeNAIPImage(img, 110.0)
+	if m.TankCount != 1 {
+		t.Fatalf("expected 1 detected circular tank candidate, got %d (%+v)", m.TankCount, m)
+	}
+	if m.CVScore < 5 {
+		t.Fatalf("expected CVScore >= 5, got %d", m.CVScore)
+	}
+	score, tier := ComputeCompositeScore(70, 17, true)
+	if score < 70 || tier != "High" {
+		t.Fatalf("expected High composite score >= 70, got score=%d tier=%s", score, tier)
+	}
+	scoreLow, tierLow := ComputeCompositeScore(40, 0, false)
+	if tierLow != "Low" || scoreLow != 34 {
+		t.Fatalf("expected Low score=34, got score=%d tier=%s", scoreLow, tierLow)
 	}
 }

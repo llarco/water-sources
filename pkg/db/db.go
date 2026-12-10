@@ -496,4 +496,111 @@ var schemaStatements = []string{
 
 	`CREATE INDEX IF NOT EXISTS idx_public_wells_pwsid ON public_wells (pwsid)`,
 	`CREATE INDEX IF NOT EXISTS idx_public_wells_geom ON public_wells USING GIST (geom)`,
+
+	// Census TIGERweb county boundaries for spatial-intersect SABL & per-county regulatory screening
+	`CREATE TABLE IF NOT EXISTS county_boundaries (
+		fips TEXT PRIMARY KEY,
+		county TEXT NOT NULL,
+		region_code TEXT DEFAULT '',
+		geom geometry(MultiPolygon, 4326) NOT NULL
+	)`,
+	`CREATE INDEX IF NOT EXISTS idx_county_boundaries_geom ON county_boundaries USING GIST (geom)`,
+
+	// SWRCB SAFER Water System Outreach Tool (Layer 24) — distinguishes SABL polygons vs point-only SDWIS systems
+	`CREATE TABLE IF NOT EXISTS safer_outreach_geometries (
+		pwsid TEXT PRIMARY KEY,
+		name TEXT NOT NULL DEFAULT '',
+		county TEXT DEFAULT '',
+		safer_status TEXT DEFAULT '',
+		geometry_source TEXT DEFAULT '',
+		primary_source TEXT DEFAULT '',
+		federal_type TEXT DEFAULT '',
+		population INTEGER DEFAULT 0,
+		connections INTEGER DEFAULT 0,
+		lat DOUBLE PRECISION,
+		lon DOUBLE PRECISION,
+		geom geometry(Geometry, 4326)
+	)`,
+	`CREATE INDEX IF NOT EXISTS idx_safer_outreach_geom ON safer_outreach_geometries USING GIST (geom)`,
+	`CREATE INDEX IF NOT EXISTS idx_safer_outreach_county ON safer_outreach_geometries (UPPER(county))`,
+
+	// SWRCB State Small Water Systems (SSWS — HSC § 116275(n), 5–14 connections, County LPA regulated)
+	`CREATE TABLE IF NOT EXISTS state_small_water_systems (
+		pwsid TEXT PRIMARY KEY,
+		name TEXT NOT NULL,
+		county TEXT DEFAULT '',
+		region_code TEXT DEFAULT '',
+		connections INTEGER DEFAULT 0,
+		population INTEGER DEFAULT 0,
+		owner_type TEXT DEFAULT '',
+		address TEXT DEFAULT '',
+		city TEXT DEFAULT '',
+		combined_risk TEXT DEFAULT '',
+		wq_risk TEXT DEFAULT '',
+		ws_risk TEXT DEFAULT '',
+		se_risk TEXT DEFAULT '',
+		lat DOUBLE PRECISION NOT NULL,
+		lon DOUBLE PRECISION NOT NULL,
+		geom geometry(Point, 4326) NOT NULL
+	)`,
+	`CREATE INDEX IF NOT EXISTS idx_ssws_geom ON state_small_water_systems USING GIST (geom)`,
+	`CREATE INDEX IF NOT EXISTS idx_ssws_county ON state_small_water_systems (UPPER(county))`,
+
+	// SWRCB PLSS Domestic Well Groundwater Quality & Water Shortage Risk Sections (1-sq-mi grid)
+	`CREATE TABLE IF NOT EXISTS plss_domestic_well_risk (
+		mtrs TEXT PRIMARY KEY,
+		county TEXT DEFAULT '',
+		region_code TEXT DEFAULT '',
+		domestic_wells INTEGER DEFAULT 0,
+		combined_risk TEXT DEFAULT '',
+		wq_risk TEXT DEFAULT '',
+		ws_risk TEXT DEFAULT '',
+		se_risk TEXT DEFAULT '',
+		geom geometry(MultiPolygon, 4326) NOT NULL
+	)`,
+	`CREATE INDEX IF NOT EXISTS idx_plss_risk_geom ON plss_domestic_well_risk USING GIST (geom)`,
+	`CREATE INDEX IF NOT EXISTS idx_plss_risk_county ON plss_domestic_well_risk (UPPER(county))`,
+
+	// Regulatory Screening Candidates — Potential Unregistered Water Systems (HSC § 116275) & SABL Boundary Gap Checks
+	`CREATE TABLE IF NOT EXISTS screening_candidates (
+		candidate_id TEXT PRIMARY KEY,
+		rank INTEGER DEFAULT 0,
+		county TEXT NOT NULL,
+		region_code TEXT NOT NULL DEFAULT '',
+		source_track TEXT NOT NULL,
+		triage_bucket TEXT NOT NULL,
+		name TEXT NOT NULL,
+		place TEXT DEFAULT '',
+		category TEXT NOT NULL,
+		statute TEXT NOT NULL,
+		vector_score INTEGER DEFAULT 0,
+		cv_score INTEGER DEFAULT 0,
+		composite_score INTEGER DEFAULT 0,
+		priority_tier TEXT NOT NULL DEFAULT 'Low',
+		pop_2020 INTEGER DEFAULT 0,
+		hu_2020 INTEGER DEFAULT 0,
+		density_hu_acre DOUBLE PRECISION DEFAULT 0,
+		land_acres DOUBLE PRECISION DEFAULT 0,
+		parcel_count INTEGER DEFAULT 0,
+		total_bldg_sqft INTEGER DEFAULT 0,
+		use_descriptions TEXT[] DEFAULT '{}',
+		sample_addresses TEXT[] DEFAULT '{}',
+		apns TEXT[] DEFAULT '{}',
+		assr_url TEXT DEFAULT '',
+		nearest_pws_km DOUBLE PRECISION DEFAULT 0,
+		nearest_pws_name TEXT DEFAULT '',
+		nearest_pws_id TEXT DEFAULT '',
+		plss_risk_json JSONB DEFAULT '{}'::jsonb,
+		reasons TEXT[] DEFAULT '{}',
+		naip_cv_json JSONB,
+		naip_jpeg BYTEA,
+		lat DOUBLE PRECISION NOT NULL,
+		lon DOUBLE PRECISION NOT NULL,
+		geom geometry(Geometry, 4326) NOT NULL,
+		updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+	)`,
+	`CREATE INDEX IF NOT EXISTS idx_screening_candidates_geom ON screening_candidates USING GIST (geom)`,
+	`CREATE INDEX IF NOT EXISTS idx_screening_candidates_county ON screening_candidates (UPPER(county))`,
+	`CREATE INDEX IF NOT EXISTS idx_screening_candidates_region ON screening_candidates (region_code)`,
+	`CREATE INDEX IF NOT EXISTS idx_screening_candidates_score ON screening_candidates (composite_score DESC)`,
 }

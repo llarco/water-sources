@@ -387,6 +387,170 @@ export interface SelectedMapItem {
 
 export type BasemapId = "dark" | "vector" | "terrain" | "satellite";
 
+export type AppSection = "sources" | "violations";
+
+export interface TriageSummary {
+  activeSdwisSystems: number;
+  sablPolygons: number;
+  sdwisMissingSabl: number;
+  stateSmallSystems: number;
+  plssAtRiskSections: number;
+  totalCandidates: number;
+  highPriority: number;
+  mediumPriority: number;
+  lowPriority: number;
+  unregisteredBucket: number;
+  boundaryGapBucket: number;
+  failingPwsCount: number;
+  atRiskPwsCount: number;
+}
+
+export interface TriageRegionRollup {
+  code: string;
+  boardNumber: number;
+  shortName: string;
+  displayName: string;
+  candidates: number;
+  high: number;
+  ssws: number;
+  missingSabl: number;
+  failingPws: number;
+}
+
+export interface TriageCountyCount {
+  county: string;
+  regionCode: string;
+  candidates: number;
+  high: number;
+}
+
+export interface NAIPTankCandidate {
+  x_pct: number;
+  y_pct: number;
+  diam_m: number;
+  circularity: number;
+}
+
+export interface NAIPCVMetrics {
+  cv_score: number;
+  tank_candidates: NAIPTankCandidate[];
+  tank_count: number;
+  roof_count: number;
+  impervious_pct: number;
+  green_pct: number;
+  cv_signals: string[];
+  window_m: number;
+  m_per_px: number;
+}
+
+export interface ScreeningCandidate {
+  candidateId: string;
+  rank: number;
+  county: string;
+  regionCode: string;
+  sourceTrack: string;
+  triageBucket: string;
+  name: string;
+  place: string;
+  category: string;
+  statute: string;
+  vectorScore: number;
+  cvScore: number;
+  compositeScore: number;
+  priorityTier: "High" | "Medium" | "Low" | string;
+  pop2020: number;
+  hu2020: number;
+  densityHuAcre: number;
+  landAcres: number;
+  parcelCount: number;
+  totalBldgSqFt: number;
+  useDescriptions: string[];
+  sampleAddresses: string[];
+  apns: string[];
+  assrUrl?: string;
+  nearestPwsKm: number;
+  nearestPwsName: string;
+  nearestPwsId: string;
+  plssRisk: {
+    mtrs?: string;
+    domestic_wells?: number;
+    combined_risk?: string;
+    wq_risk?: string;
+    ws_risk?: string;
+    se_risk?: string;
+  };
+  reasons: string[];
+  naipCv?: NAIPCVMetrics;
+  hasNaip: boolean;
+  lat: number;
+  lon: number;
+}
+
+export interface MissingSABLSystem {
+  pwsid: string;
+  name: string;
+  county: string;
+  regionCode: string;
+  federalType: string;
+  population: number;
+  connections: number;
+  city: string;
+  saferStatus: string;
+  saferGeomSource: string;
+  lat?: number;
+  lon?: number;
+}
+
+export interface StateSmallSystem {
+  pwsid: string;
+  name: string;
+  county: string;
+  regionCode: string;
+  connections: number;
+  population: number;
+  city: string;
+  address: string;
+  combinedRisk: string;
+  wqRisk: string;
+  wsRisk: string;
+  lat: number;
+  lon: number;
+}
+
+export interface SAFERFlaggedSystem {
+  pwsid: string;
+  name: string;
+  county: string;
+  regionCode: string;
+  federalType: string;
+  population: number;
+  connections: number;
+  saferStatus: string;
+  primarySource: string;
+  waterQualityRisk: string;
+  lat?: number;
+  lon?: number;
+}
+
+export interface TriageOverviewResponse {
+  regionFilter: string;
+  countyFilter: string;
+  summary: TriageSummary;
+  regions: TriageRegionRollup[];
+  counties: TriageCountyCount[];
+  candidates: ScreeningCandidate[];
+  missingSabl: MissingSABLSystem[];
+  ssws: StateSmallSystem[];
+  failingSystems: SAFERFlaggedSystem[];
+}
+
+export interface TriageLayerVisibility {
+  candidates: boolean;
+  saferRisk: boolean;
+  ssws: boolean;
+  plssRisk: boolean;
+}
+
 export interface LayerVisibility {
   serviceBoundaries: boolean;
   groundwaterBasins: boolean;

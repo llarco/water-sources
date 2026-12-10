@@ -9,6 +9,7 @@ go_library(
         "security.go",
         "server.go",
         "tiles.go",
+        "triage.go",
         "types.go",
     ],
     importpath = "github.com/llarco/water-sources/pkg/server",

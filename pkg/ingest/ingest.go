@@ -411,6 +411,12 @@ func (r *Runner) RunEnrichmentRefresh(ctx context.Context) (map[string]any, erro
 	}, nil
 }
 
+// RunTriageOnly executes the multi-region regulatory potential-violations & unregistered-system
+// screening pipeline (SAFER Layer 24, SSWS, PLSS Domestic Well Risk, Track A/B screening & NAIP CV).
+func (r *Runner) RunTriageOnly(ctx context.Context, counties []string) (*TriageIngestResult, error) {
+	return r.RunTriageScreening(ctx, counties)
+}
+
 func (r *Runner) seedCatalog(ctx context.Context) (int, int, error) {
 	for _, aq := range catalog.Aqueducts {
 		geojsonBytes, err := json.Marshal(map[string]any{
