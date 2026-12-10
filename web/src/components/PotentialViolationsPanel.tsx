@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowLeft,
   Building2,
@@ -12,7 +12,7 @@ import {
   Search,
   ShieldAlert,
 } from "lucide-react";
-import { fetchTriageCandidateDetail, triageCandidateNaipUrl } from "../api/water";
+import { triageCandidateNaipUrl } from "../api/water";
 import type {
   RegionSummary,
   ScreeningCandidate,
@@ -29,12 +29,13 @@ interface PotentialViolationsPanelProps {
   selectedCounty: string;
   includeBoundaryGaps: boolean;
   selectedCandidateId: string | null;
+  selectedCandidateDetail: ScreeningCandidate | null;
+  candidateDetailLoading: boolean;
   triageLayers: TriageLayerVisibility;
   onSelectRegion: (regionCode: string) => void;
   onSelectCounty: (county: string) => void;
   onToggleIncludeBoundaryGaps: () => void;
   onSelectCandidateId: (id: string | null) => void;
-  onSelectedCandidateDetail: (candidate: ScreeningCandidate | null) => void;
   onToggleTriageLayer: (key: keyof TriageLayerVisibility) => void;
   onFlyTo: (lat: number, lon: number, zoom?: number) => void;
   onInspectPWSID: (pwsid: string) => void;
@@ -85,12 +86,13 @@ export const PotentialViolationsPanel: React.FC<PotentialViolationsPanelProps> =
   selectedCounty,
   includeBoundaryGaps,
   selectedCandidateId,
+  selectedCandidateDetail,
+  candidateDetailLoading,
   triageLayers,
   onSelectRegion,
   onSelectCounty,
   onToggleIncludeBoundaryGaps,
   onSelectCandidateId,
-  onSelectedCandidateDetail,
   onToggleTriageLayer,
   onFlyTo,
   onInspectPWSID,
@@ -98,9 +100,8 @@ export const PotentialViolationsPanel: React.FC<PotentialViolationsPanelProps> =
   const [priorityFilter, setPriorityFilter] = useState<"all" | "High" | "Medium" | "Low">("all");
   const [searchText, setSearchText] = useState("");
   const [showCvOverlay, setShowCvOverlay] = useState(true);
-  const [detailLoading, setDetailLoading] = useState(false);
   const [naipLoading, setNaipLoading] = useState(false);
-  const [hydratedCandidate, setHydratedCandidate] = useState<ScreeningCandidate | null>(null);
+  const naipImgRef = useRef<HTMLImageElement | null>(null);
   const [dispositions, setDispositions] = useState<Record<string, DispositionEntry>>(loadDispositions);
   const [dispDraftStatus, setDispDraftStatus] = useState("Unreviewed");
   const [dispDraftNote, setDispDraftNote] = useState("");
@@ -112,40 +113,21 @@ export const PotentialViolationsPanel: React.FC<PotentialViolationsPanelProps> =
   }, [selectedCandidateId, data]);
 
   const activeCandidate =
-    hydratedCandidate && hydratedCandidate.candidateId === selectedCandidateId
-      ? hydratedCandidate
+    selectedCandidateDetail && selectedCandidateDetail.candidateId === selectedCandidateId
+      ? selectedCandidateDetail
       : selectedFromList;
 
-  // Hydrate full candidate detail (including exact area polygon geometry + reasons + NAIP CV)
   useEffect(() => {
     if (!selectedCandidateId) {
-      setHydratedCandidate(null);
-      onSelectedCandidateDetail(null);
+      setNaipLoading(false);
       return;
     }
-    let cancelled = false;
-    setDetailLoading(true);
-    setNaipLoading(true);
-    fetchTriageCandidateDetail(selectedCandidateId)
-      .then((detail) => {
-        if (cancelled) return;
-        setHydratedCandidate(detail);
-        onSelectedCandidateDetail(detail);
-        if (detail.lat && detail.lon) {
-          const z = detail.sourceTrack === "Census Residential Cluster" ? 14.6 : 15.6;
-          onFlyTo(detail.lat, detail.lon, z);
-        }
-      })
-      .catch(() => {
-        // fall back to list item if detail fetch fails
-      })
-      .finally(() => {
-        if (!cancelled) setDetailLoading(false);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [selectedCandidateId, onSelectedCandidateDetail, onFlyTo]);
+    if (naipImgRef.current?.complete && naipImgRef.current.naturalWidth > 0) {
+      setNaipLoading(false);
+    } else {
+      setNaipLoading(true);
+    }
+  }, [selectedCandidateId]);
 
   useEffect(() => {
     if (!selectedCandidateId) return;
@@ -328,7 +310,7 @@ export const PotentialViolationsPanel: React.FC<PotentialViolationsPanelProps> =
             <span className="rounded-full border border-slate-700 bg-slate-950/70 px-2 py-0.5 font-mono text-[10px] text-slate-300">
               {activeCandidate.candidateId}
             </span>
-            {detailLoading && <Loader2 className="h-3.5 w-3.5 animate-spin text-sky-400" />}
+            {candidateDetailLoading && <Loader2 className="h-3.5 w-3.5 animate-spin text-sky-400" />}
           </div>
 
           <h3 className="mt-2 text-sm font-bold leading-snug text-white">
@@ -549,6 +531,7 @@ export const PotentialViolationsPanel: React.FC<PotentialViolationsPanelProps> =
               </div>
             )}
             <img
+              ref={naipImgRef}
               src={triageCandidateNaipUrl(activeCandidate.candidateId)}
               alt={`USGS NAIP aerial of ${activeCandidate.name}`}
               onLoad={() => setNaipLoading(false)}

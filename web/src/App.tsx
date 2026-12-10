@@ -20,6 +20,7 @@ import {
   fetchAuthStatus,
   fetchOverview,
   fetchStatus,
+  fetchTriageCandidateDetail,
   fetchTriageOverview,
   logoutAccessSession,
   lookupAddress,
@@ -82,6 +83,7 @@ export const App: React.FC = () => {
   const [includeBoundaryGaps, setIncludeBoundaryGaps] = useState(false);
   const [selectedCandidateId, setSelectedCandidateId] = useState<string | null>(null);
   const [selectedCandidateDetail, setSelectedCandidateDetail] = useState<ScreeningCandidate | null>(null);
+  const [candidateDetailLoading, setCandidateDetailLoading] = useState(false);
   const [triageLayers, setTriageLayers] = useState<TriageLayerVisibility>({
     candidates: true,
     registeredBoundaries: false,
@@ -212,6 +214,36 @@ export const App: React.FC = () => {
       cancelled = true;
     };
   }, [canLoadData, appSection, triageRegion, triageCounty]);
+
+  // Hydrate full candidate detail (polygon geometry + reasons + NAIP CV) in one place
+  // so toggling the mobile sheet open/closed never re-triggers a fly-to collapse loop.
+  useEffect(() => {
+    if (!canLoadData || !selectedCandidateId) {
+      setSelectedCandidateDetail(null);
+      setCandidateDetailLoading(false);
+      return;
+    }
+    let cancelled = false;
+    setCandidateDetailLoading(true);
+    fetchTriageCandidateDetail(selectedCandidateId)
+      .then((detail) => {
+        if (cancelled) return;
+        setSelectedCandidateDetail(detail);
+        if (detail.lat && detail.lon) {
+          const z = detail.sourceTrack === "Census Residential Cluster" ? 14.6 : 15.6;
+          setFlyToTarget({ lat: detail.lat, lon: detail.lon, zoom: z, seq: Date.now() });
+        }
+      })
+      .catch(() => {
+        // fall back to summary item in PotentialViolationsPanel
+      })
+      .finally(() => {
+        if (!cancelled) setCandidateDetailLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [canLoadData, selectedCandidateId]);
 
   const handleToggleTriageLayer = useCallback((key: keyof TriageLayerVisibility) => {
     setTriageLayers((prev) => ({ ...prev, [key]: !prev[key] }));
@@ -699,6 +731,8 @@ export const App: React.FC = () => {
                 selectedCounty={triageCounty}
                 includeBoundaryGaps={includeBoundaryGaps}
                 selectedCandidateId={selectedCandidateId}
+                selectedCandidateDetail={selectedCandidateDetail}
+                candidateDetailLoading={candidateDetailLoading}
                 triageLayers={triageLayers}
                 onSelectRegion={handleSelectTriageRegion}
                 onSelectCounty={(c) => {
@@ -708,7 +742,6 @@ export const App: React.FC = () => {
                 }}
                 onToggleIncludeBoundaryGaps={() => setIncludeBoundaryGaps((v) => !v)}
                 onSelectCandidateId={setSelectedCandidateId}
-                onSelectedCandidateDetail={setSelectedCandidateDetail}
                 onToggleTriageLayer={handleToggleTriageLayer}
                 onFlyTo={handleFlyTo}
                 onInspectPWSID={runSearchPWSID}
@@ -1030,6 +1063,8 @@ export const App: React.FC = () => {
                     selectedCounty={triageCounty}
                     includeBoundaryGaps={includeBoundaryGaps}
                     selectedCandidateId={selectedCandidateId}
+                    selectedCandidateDetail={selectedCandidateDetail}
+                    candidateDetailLoading={candidateDetailLoading}
                     triageLayers={triageLayers}
                     onSelectRegion={handleSelectTriageRegion}
                     onSelectCounty={(c) => {
@@ -1039,7 +1074,6 @@ export const App: React.FC = () => {
                     }}
                     onToggleIncludeBoundaryGaps={() => setIncludeBoundaryGaps((v) => !v)}
                     onSelectCandidateId={setSelectedCandidateId}
-                    onSelectedCandidateDetail={setSelectedCandidateDetail}
                     onToggleTriageLayer={handleToggleTriageLayer}
                     onFlyTo={handleFlyTo}
                     onInspectPWSID={runSearchPWSID}
