@@ -2,6 +2,12 @@ package server
 
 import (
 	"compress/gzip"
+	"crypto"
+	"crypto/rand"
+	"crypto/rsa"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -161,8 +167,9 @@ func TestAccessGateSigningAndMiddleware(t *testing.T) {
 	}
 
 	s := &Server{
-		accessGateHosts:  parseAccessGateHosts("public.example.com"),
-		accessSigningKey: key,
+		accessGateHosts:      parseHostSet("public.example.com"),
+		internalAllowedHosts: parseHostSet("internal.local,admin.example.com"),
+		accessSigningKey:     key,
 	}
 	okHandler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
@@ -190,14 +197,23 @@ func TestAccessGateSigningAndMiddleware(t *testing.T) {
 		}
 	}
 
-	// 2. Public host WITH valid cookie: /api/overview -> 200, /api/admin still -> 403
+	// 1b. Unknown host fails CLOSED when internalAllowedHosts is set
+	reqUnknown := httptest.NewRequest(http.MethodGet, "/api/overview", nil)
+	reqUnknown.Host = "unknown-cname.example.com"
+	recUnknown := httptest.NewRecorder()
+	wrapped.ServeHTTP(recUnknown, reqUnknown)
+	if recUnknown.Code != http.StatusUnauthorized {
+		t.Fatalf("unknown host should fail closed (401), got %d", recUnknown.Code)
+	}
+
+	// 2. Fail-closed when pool is nil (even with signed cookie, revocation cannot be verified)
 	reqAuthed := httptest.NewRequest(http.MethodGet, "/api/overview", nil)
 	reqAuthed.Host = "public.example.com"
 	reqAuthed.AddCookie(&http.Cookie{Name: accessCookieName, Value: tok})
 	recAuthed := httptest.NewRecorder()
 	wrapped.ServeHTTP(recAuthed, reqAuthed)
-	if recAuthed.Code != http.StatusOK {
-		t.Fatalf("public authed /api/overview: want 200 got %d", recAuthed.Code)
+	if recAuthed.Code != http.StatusUnauthorized {
+		t.Fatalf("expected fail-closed 401 when pool is nil, got %d", recAuthed.Code)
 	}
 
 	reqPubAdmin := httptest.NewRequest(http.MethodGet, "/api/admin/access-codes", nil)
@@ -209,7 +225,7 @@ func TestAccessGateSigningAndMiddleware(t *testing.T) {
 		t.Fatalf("public authed /api/admin: want 403 got %d", recPubAdmin.Code)
 	}
 
-	// 3. Internal host without cookie: bypasses gate cleanly
+	// 3. Internal allowlisted host without cookie: bypasses gate cleanly
 	reqInt := httptest.NewRequest(http.MethodGet, "/api/overview", nil)
 	reqInt.Host = "internal.local"
 	recInt := httptest.NewRecorder()
@@ -218,26 +234,131 @@ func TestAccessGateSigningAndMiddleware(t *testing.T) {
 		t.Fatalf("internal /api/overview: want 200 got %d", recInt.Code)
 	}
 
-	// 4. SSO-protected admin host allows configured email, rejects other emails, and never allows public host
+	// 4. Cloudflare Access cryptographic JWT verification (raw email header is NEVER trusted)
+	priv, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.cfVerifier = &cfAccessVerifier{
+		teamDomain: "https://team.cloudflareaccess.com",
+		aud:        "test-aud-1234",
+		keys:       map[string]*rsa.PublicKey{"kid-1": &priv.PublicKey},
+		fetchedAt:  time.Now(),
+	}
 	s.adminAllowedEmails = parseAllowedEmails("owner@example.com")
+
+	signCFJWT := func(email, aud string, exp int64) string {
+		h, _ := json.Marshal(cfJWTHeader{Alg: "RS256", Kid: "kid-1"})
+		c, _ := json.Marshal(cfJWTClaims{
+			Aud:   []string{aud},
+			Email: email,
+			Iss:   "https://team.cloudflareaccess.com",
+			Exp:   exp,
+		})
+		inp := base64.RawURLEncoding.EncodeToString(h) + "." + base64.RawURLEncoding.EncodeToString(c)
+		d := sha256.Sum256([]byte(inp))
+		sig, _ := rsa.SignPKCS1v15(rand.Reader, priv, crypto.SHA256, d[:])
+		return inp + "." + base64.RawURLEncoding.EncodeToString(sig)
+	}
+
+	// 4a. Spoofed Cf-Access-Authenticated-User-Email without valid JWT MUST be rejected
+	spoofReq := httptest.NewRequest(http.MethodGet, "/api/admin/access-codes", nil)
+	spoofReq.Host = "admin.example.com"
+	spoofReq.RemoteAddr = "10.42.0.5:1234"
+	spoofReq.Header.Set("CF-Ray", "abc-SJC")
+	spoofReq.Header.Set("Cf-Access-Authenticated-User-Email", "owner@example.com")
+	if s.isAdminAllowed(spoofReq) {
+		t.Fatalf("expected raw Cf-Access-Authenticated-User-Email without valid JWT to be rejected")
+	}
+
+	// 4b. Valid RS256 Cloudflare Access JWT with allowlisted email is authorized
+	validJWT := signCFJWT("owner@example.com", "test-aud-1234", time.Now().Add(time.Hour).Unix())
 	ssoReq := httptest.NewRequest(http.MethodGet, "/api/admin/access-codes", nil)
 	ssoReq.Host = "admin.example.com"
-	ssoReq.RemoteAddr = "198.51.100.10:1234"
-	ssoReq.Header.Set("Cf-Access-Authenticated-User-Email", "owner@example.com")
+	ssoReq.RemoteAddr = "10.42.0.5:1234"
+	ssoReq.Header.Set("CF-Ray", "abc-SJC")
+	ssoReq.Header.Set("Cf-Access-Jwt-Assertion", validJWT)
 	if !s.isAdminAllowed(ssoReq) {
-		t.Fatalf("expected configured SSO email on non-gated host to be adminAllowed")
+		t.Fatalf("expected cryptographically verified CF Access JWT with allowlisted email to be authorized")
 	}
-	ssoOther := httptest.NewRequest(http.MethodGet, "/api/admin/access-codes", nil)
-	ssoOther.Host = "admin.example.com"
-	ssoOther.RemoteAddr = "198.51.100.10:1234"
-	ssoOther.Header.Set("Cf-Access-Authenticated-User-Email", "stranger@example.com")
-	if s.isAdminAllowed(ssoOther) {
-		t.Fatalf("expected non-allowlisted SSO email to be rejected")
+
+	// 4c. Valid JWT with wrong email or wrong AUD or expired MUST be rejected
+	for name, tok := range map[string]string{
+		"wrong-email": signCFJWT("stranger@example.com", "test-aud-1234", time.Now().Add(time.Hour).Unix()),
+		"wrong-aud":   signCFJWT("owner@example.com", "other-aud", time.Now().Add(time.Hour).Unix()),
+		"expired":     signCFJWT("owner@example.com", "test-aud-1234", time.Now().Add(-time.Hour).Unix()),
+		"tampered":    validJWT + "x",
+	} {
+		r := httptest.NewRequest(http.MethodGet, "/api/admin/access-codes", nil)
+		r.Host = "admin.example.com"
+		r.RemoteAddr = "10.42.0.5:1234"
+		r.Header.Set("CF-Ray", "abc-SJC")
+		r.Header.Set("Cf-Access-Jwt-Assertion", tok)
+		if s.isAdminAllowed(r) {
+			t.Fatalf("expected %s JWT to be rejected", name)
+		}
 	}
+
+	// 4d. Public gated host NEVER allows admin even with valid JWT
 	ssoOnPublic := httptest.NewRequest(http.MethodGet, "/api/admin/access-codes", nil)
 	ssoOnPublic.Host = "public.example.com"
-	ssoOnPublic.Header.Set("Cf-Access-Authenticated-User-Email", "owner@example.com")
+	ssoOnPublic.RemoteAddr = "10.42.0.5:1234"
+	ssoOnPublic.Header.Set("CF-Ray", "abc-SJC")
+	ssoOnPublic.Header.Set("Cf-Access-Jwt-Assertion", validJWT)
 	if s.isAdminAllowed(ssoOnPublic) {
-		t.Fatalf("expected public gated host to never allow admin even with email header")
+		t.Fatalf("expected public gated host to never allow admin")
+	}
+}
+
+func TestSecurityHeadersCSRFAndCacheControl(t *testing.T) {
+	s := &Server{
+		accessGateHosts:      parseHostSet("public.example.com"),
+		internalAllowedHosts: parseHostSet("internal.local"),
+	}
+	okHandler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	})
+
+	// 1. Security headers emitted on every response
+	secH := securityHeadersMiddleware(okHandler)
+	req := httptest.NewRequest(http.MethodGet, "/", nil)
+	req.RemoteAddr = "10.42.0.5:1234"
+	req.Header.Set("X-Forwarded-Proto", "https")
+	rec := httptest.NewRecorder()
+	secH.ServeHTTP(rec, req)
+	for _, hdr := range []string{"Content-Security-Policy", "X-Frame-Options", "X-Content-Type-Options", "Referrer-Policy", "Strict-Transport-Security"} {
+		if rec.Header().Get(hdr) == "" {
+			t.Fatalf("missing security header %s", hdr)
+		}
+	}
+
+	// 2. CSRF protection blocks cross-site POST and text/plain POST to admin endpoints
+	csrfH := s.csrfProtectionMiddleware(okHandler)
+	badCrossSite := httptest.NewRequest(http.MethodPost, "/api/admin/access-codes", strings.NewReader(`{"code":"ATTACKER123"}`))
+	badCrossSite.Host = "internal.local"
+	badCrossSite.Header.Set("Origin", "https://evil.example")
+	badCrossSite.Header.Set("Content-Type", "application/json")
+	badCrossSite.Header.Set("X-Requested-With", "fetch")
+	recCS := httptest.NewRecorder()
+	csrfH.ServeHTTP(recCS, badCrossSite)
+	if recCS.Code != http.StatusForbidden {
+		t.Fatalf("expected cross-origin POST to be blocked with 403, got %d", recCS.Code)
+	}
+
+	badPlain := httptest.NewRequest(http.MethodPost, "/api/admin/access-codes", strings.NewReader(`{"code":"ATTACKER123"}`))
+	badPlain.Host = "internal.local"
+	badPlain.Header.Set("Content-Type", "text/plain")
+	badPlain.Header.Set("X-Requested-With", "fetch")
+	recPlain := httptest.NewRecorder()
+	csrfH.ServeHTTP(recPlain, badPlain)
+	if recPlain.Code != http.StatusUnsupportedMediaType {
+		t.Fatalf("expected text/plain POST to be rejected with 415, got %d", recPlain.Code)
+	}
+
+	// 3. Cache-Control is ALWAYS private on public gated host
+	pubReq := httptest.NewRequest(http.MethodGet, "/api/overview", nil)
+	pubReq.Host = "public.example.com"
+	if cc := s.cacheControl(pubReq, 86400, 0); !strings.HasPrefix(cc, "private,") {
+		t.Fatalf("expected private Cache-Control on public gated host, got %q", cc)
 	}
 }

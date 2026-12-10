@@ -8,7 +8,9 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"log"
 	"math/big"
 	"net"
 	"net/http"
@@ -44,7 +46,7 @@ type AuthStatusResponse struct {
 	Label         string `json:"label,omitempty"`
 }
 
-func parseAccessGateHosts(raw string) map[string]bool {
+func parseHostSet(raw string) map[string]bool {
 	out := make(map[string]bool)
 	for _, part := range strings.Split(raw, ",") {
 		h := normalizeHost(part)
@@ -69,15 +71,38 @@ func normalizeHost(raw string) string {
 	return strings.TrimSuffix(h, ".")
 }
 
+// isPublicGatedRequest determines whether the request is subject to the public guest access gate
+// and strict blocking of /api/admin/*, /api/ingest, and /metrics.
+// When INTERNAL_ALLOWED_HOSTS is configured, this fails CLOSED: any host not explicitly in
+// internalAllowedHosts (or any host listed in accessGateHosts) is treated as public/gated.
 func (s *Server) isPublicGatedRequest(r *http.Request) bool {
-	if len(s.accessGateHosts) == 0 {
+	if len(s.accessGateHosts) == 0 && len(s.internalAllowedHosts) == 0 {
 		return false
 	}
-	if xfh := normalizeHost(r.Header.Get("X-Forwarded-Host")); xfh != "" && s.accessGateHosts[xfh] {
+	reqHost := normalizeHost(r.Host)
+	xfh := ""
+	if isTrustedProxy(r) {
+		xfh = normalizeHost(r.Header.Get("X-Forwarded-Host"))
+	}
+	if (xfh != "" && s.accessGateHosts[xfh]) || (reqHost != "" && s.accessGateHosts[reqHost]) {
 		return true
 	}
-	if h := normalizeHost(r.Host); h != "" && s.accessGateHosts[h] {
-		return true
+	if len(s.internalAllowedHosts) > 0 {
+		// Fail closed: require the effective host (and X-Forwarded-Host if present) to be allowlisted.
+		eff := xfh
+		if eff == "" {
+			eff = reqHost
+		}
+		if eff == "" || !s.internalAllowedHosts[eff] {
+			return true
+		}
+		if xfh != "" && reqHost != "" && !s.internalAllowedHosts[reqHost] && !s.accessGateHosts[reqHost] {
+			// Allow cluster-internal Service DNS (e.g. water-sources.water-sources.svc.cluster.local)
+			// as r.Host when Traefik sets X-Forwarded-Host to an allowlisted host.
+			if !strings.HasSuffix(reqHost, ".svc.cluster.local") && reqHost != "water-sources" {
+				return true
+			}
+		}
 	}
 	return false
 }
@@ -93,33 +118,45 @@ func parseAllowedEmails(raw string) map[string]bool {
 	return out
 }
 
+func (s *Server) verifiedCFEmail(r *http.Request) (string, bool) {
+	if s.cfVerifier == nil || !s.cfVerifier.enabled() {
+		return "", false
+	}
+	return s.cfVerifier.VerifyRequest(r)
+}
+
 func (s *Server) isAdminAllowed(r *http.Request) bool {
 	if s.isPublicGatedRequest(r) {
 		return false
 	}
-	if s.isIngestAuthorized(r) {
+	// Dedicated internal service or ingest bearer tokens always authenticate admin calls.
+	if s.hasInternalServiceToken(r) || (strings.TrimSpace(os.Getenv("INGEST_ADMIN_TOKEN")) != "" && hasBearerToken(r, "INGEST_ADMIN_TOKEN")) {
 		return true
 	}
-	// Support SSO-authenticated remote admin hosts (e.g. behind Cloudflare Access) when explicitly configured.
-	if len(s.adminAllowedEmails) > 0 {
-		cfEmail := strings.ToLower(strings.TrimSpace(r.Header.Get("Cf-Access-Authenticated-User-Email")))
-		if cfEmail != "" && s.adminAllowedEmails[cfEmail] {
-			return true
+	// Requests arriving via Cloudflare Tunnel/Edge MUST carry a cryptographically verified
+	// Cloudflare Access JWT whose email claim is in ADMIN_ALLOWED_EMAILS.
+	// Raw Cf-Access-Authenticated-User-Email headers are NEVER trusted without JWT verification.
+	if isRequestFromCloudflare(r) {
+		if len(s.adminAllowedEmails) == 0 {
+			return false
 		}
+		email, ok := s.verifiedCFEmail(r)
+		return ok && s.adminAllowedEmails[email]
 	}
-	return false
+	// Pure non-Cloudflare LAN/cluster requests (e.g. local Traefik route): require private/loopback IP.
+	return isPrivateOrLoopbackIP(clientIP(r))
 }
 
-func (s *Server) getSessionSigningKey(ctx context.Context) []byte {
+func (s *Server) getSessionSigningKey(ctx context.Context) ([]byte, error) {
 	s.accessKeyMu.Lock()
 	defer s.accessKeyMu.Unlock()
 	if len(s.accessSigningKey) > 0 {
-		return s.accessSigningKey
+		return s.accessSigningKey, nil
 	}
 	if envSecret := strings.TrimSpace(os.Getenv("ACCESS_SESSION_SECRET")); envSecret != "" {
 		sum := sha256.Sum256([]byte(envSecret))
 		s.accessSigningKey = sum[:]
-		return s.accessSigningKey
+		return s.accessSigningKey, nil
 	}
 	if s.pool != nil {
 		var hexVal string
@@ -127,31 +164,34 @@ func (s *Server) getSessionSigningKey(ctx context.Context) []byte {
 		if err == nil && len(hexVal) >= 64 {
 			if decoded, derr := hex.DecodeString(hexVal); derr == nil && len(decoded) >= 32 {
 				s.accessSigningKey = decoded
-				return s.accessSigningKey
+				return s.accessSigningKey, nil
 			}
 		}
 		buf := make([]byte, 32)
-		_, _ = rand.Read(buf)
+		if _, rerr := rand.Read(buf); rerr != nil {
+			return nil, fmt.Errorf("csprng failure: %w", rerr)
+		}
 		hexVal = hex.EncodeToString(buf)
 		_, _ = s.pool.Exec(ctx, `
 			INSERT INTO app_settings (key, value, updated_at)
 			VALUES ('access_session_key', $1, NOW())
 			ON CONFLICT (key) DO NOTHING
 		`, hexVal)
-		// Re-read in case another replica won the race
 		if err := s.pool.QueryRow(ctx, `SELECT value FROM app_settings WHERE key = 'access_session_key'`).Scan(&hexVal); err == nil {
 			if decoded, derr := hex.DecodeString(hexVal); derr == nil && len(decoded) >= 32 {
 				s.accessSigningKey = decoded
-				return s.accessSigningKey
+				return s.accessSigningKey, nil
 			}
 		}
 		s.accessSigningKey = buf
-		return s.accessSigningKey
+		return s.accessSigningKey, nil
 	}
 	buf := make([]byte, 32)
-	_, _ = rand.Read(buf)
+	if _, rerr := rand.Read(buf); rerr != nil {
+		return nil, fmt.Errorf("csprng failure: %w", rerr)
+	}
 	s.accessSigningKey = buf
-	return s.accessSigningKey
+	return s.accessSigningKey, nil
 }
 
 func normalizeAccessCode(raw string) string {
@@ -159,9 +199,19 @@ func normalizeAccessCode(raw string) string {
 	return strings.ToUpper(strings.TrimSpace(raw))
 }
 
-func hashAccessCode(code string) string {
+func hashAccessCodeLegacy(code string) string {
 	sum := sha256.Sum256([]byte("water-sources-access-v1:" + normalizeAccessCode(code)))
 	return hex.EncodeToString(sum[:])
+}
+
+func hashAccessCode(code string) string {
+	pepper := strings.TrimSpace(os.Getenv("ACCESS_CODE_PEPPER"))
+	if pepper == "" {
+		return hashAccessCodeLegacy(code)
+	}
+	mac := hmac.New(sha256.New, []byte(pepper))
+	_, _ = mac.Write([]byte("water-sources-access-v2:" + normalizeAccessCode(code)))
+	return "v2:" + hex.EncodeToString(mac.Sum(nil))
 }
 
 func previewAccessCode(code string) string {
@@ -175,23 +225,30 @@ func previewAccessCode(code string) string {
 	return norm[:4] + "••••" + norm[len(norm)-4:]
 }
 
-func generateReadableCode() string {
+func generateReadableCode() (string, error) {
 	// Exclude ambiguous characters (0/O, 1/I/L) for easy typing on phones.
 	const alphabet = "23456789ABCDEFGHJKMNPQRSTUVWXYZ"
-	part := func(n int) string {
+	part := func(n int) (string, error) {
 		b := make([]byte, n)
 		max := big.NewInt(int64(len(alphabet)))
 		for i := 0; i < n; i++ {
 			v, err := rand.Int(rand.Reader, max)
 			if err != nil {
-				b[i] = alphabet[i%len(alphabet)]
-			} else {
-				b[i] = alphabet[v.Int64()]
+				return "", fmt.Errorf("generate code entropy failed: %w", err)
 			}
+			b[i] = alphabet[v.Int64()]
 		}
-		return string(b)
+		return string(b), nil
 	}
-	return fmt.Sprintf("WTR-%s-%s", part(4), part(4))
+	p1, err := part(4)
+	if err != nil {
+		return "", err
+	}
+	p2, err := part(4)
+	if err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("WTR-%s-%s", p1, p2), nil
 }
 
 func signAccessSession(key []byte, codeID int, exp time.Time) string {
@@ -226,17 +283,20 @@ func verifyAccessSessionToken(key []byte, token string, now time.Time) (int, boo
 }
 
 func (s *Server) validateSessionCookie(ctx context.Context, r *http.Request) (bool, string) {
+	if s.pool == nil {
+		return false, ""
+	}
 	c, err := r.Cookie(accessCookieName)
 	if err != nil || strings.TrimSpace(c.Value) == "" {
 		return false, ""
 	}
-	key := s.getSessionSigningKey(ctx)
+	key, err := s.getSessionSigningKey(ctx)
+	if err != nil || len(key) == 0 {
+		return false, ""
+	}
 	codeID, ok := verifyAccessSessionToken(key, c.Value, time.Now())
 	if !ok {
 		return false, ""
-	}
-	if s.pool == nil {
-		return true, ""
 	}
 	var label string
 	var enabled bool
@@ -255,7 +315,7 @@ func (s *Server) validateSessionCookie(ctx context.Context, r *http.Request) (bo
 	return true, label
 }
 
-// accessGateMiddleware enforces the guest access-code gate on configured public hosts
+// accessGateMiddleware enforces the guest access-code gate on public hosts
 // while strictly blocking /api/ingest, /api/admin/*, and /metrics on public hosts.
 func (s *Server) accessGateMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -324,11 +384,12 @@ func (s *Server) handleAuthLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	norm := normalizeAccessCode(req.Code)
-	if norm == "" {
+	if norm == "" || len(norm) > 64 {
 		writeError(w, http.StatusBadRequest, "please enter an access code")
 		return
 	}
-	hash := hashAccessCode(norm)
+	primaryHash := hashAccessCode(norm)
+	legacyHash := hashAccessCodeLegacy(norm)
 
 	ctx := r.Context()
 	var id int
@@ -338,20 +399,28 @@ func (s *Server) handleAuthLogin(w http.ResponseWriter, r *http.Request) {
 	err := s.pool.QueryRow(ctx, `
 		SELECT id, label, code_preview, enabled, expires_at
 		FROM access_codes
-		WHERE code_hash = $1
-	`, hash).Scan(&id, &label, &preview, &enabled, &expiresAt)
+		WHERE code_hash = $1 OR code_hash = $2
+		LIMIT 1
+	`, primaryHash, legacyHash).Scan(&id, &label, &preview, &enabled, &expiresAt)
 	if err != nil || !enabled {
 		reason := "Invalid access code"
 		if err == nil && !enabled {
 			reason = "Attempted revoked access code (" + label + ")"
 		}
 		s.recordAuditFromRequest(r, "login_failed", "warn", label, preview, reason)
-		writeError(w, http.StatusUnauthorized, "invalid or revoked access code")
+		writeError(w, http.StatusUnauthorized, "invalid, revoked, or expired access code")
 		return
 	}
 	if expiresAt != nil && time.Now().After(*expiresAt) {
 		s.recordAuditFromRequest(r, "login_failed", "warn", label, preview, "Attempted expired access code")
-		writeError(w, http.StatusUnauthorized, "this access code has expired")
+		writeError(w, http.StatusUnauthorized, "invalid, revoked, or expired access code")
+		return
+	}
+
+	key, kerr := s.getSessionSigningKey(ctx)
+	if kerr != nil {
+		log.Printf("[auth] session key error: %v", kerr)
+		writeError(w, http.StatusInternalServerError, "authentication temporarily unavailable")
 		return
 	}
 
@@ -366,10 +435,8 @@ func (s *Server) handleAuthLogin(w http.ResponseWriter, r *http.Request) {
 	if expiresAt != nil && expiresAt.Before(exp) {
 		exp = *expiresAt
 	}
-	token := signAccessSession(s.getSessionSigningKey(ctx), id, exp)
-	isHTTPS := r.TLS != nil ||
-		strings.EqualFold(strings.TrimSpace(r.Header.Get("X-Forwarded-Proto")), "https") ||
-		strings.Contains(strings.ToLower(r.Header.Get("CF-Visitor")), `"https"`)
+	token := signAccessSession(key, id, exp)
+	isHTTPS := isHTTPSRequest(r)
 
 	http.SetCookie(w, &http.Cookie{
 		Name:     accessCookieName,
@@ -402,6 +469,7 @@ func (s *Server) handleAuthLogout(w http.ResponseWriter, r *http.Request) {
 		Expires:  time.Unix(0, 0),
 		MaxAge:   -1,
 		HttpOnly: true,
+		Secure:   isHTTPSRequest(r),
 		SameSite: http.SameSiteLaxMode,
 	})
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
@@ -410,7 +478,7 @@ func (s *Server) handleAuthLogout(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleAdminListAccessCodes(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	if !s.isAdminAllowed(r) {
-		writeError(w, http.StatusForbidden, "admin access is only allowed from the internal network")
+		writeError(w, http.StatusForbidden, "admin access is only allowed from authorized internal hosts")
 		return
 	}
 	rows, err := s.pool.Query(r.Context(), `
@@ -443,15 +511,15 @@ func (s *Server) handleAdminListAccessCodes(w http.ResponseWriter, r *http.Reque
 		}
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"codes":       codes,
-		"gatedHosts":  sortedKeys(s.accessGateHosts),
+		"codes":      codes,
+		"gatedHosts": sortedKeys(s.accessGateHosts),
 	})
 }
 
 func (s *Server) handleAdminCreateAccessCode(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	if !s.isAdminAllowed(r) {
-		writeError(w, http.StatusForbidden, "admin access is only allowed from the internal network")
+		writeError(w, http.StatusForbidden, "admin access is only allowed from authorized internal hosts")
 		return
 	}
 	var req struct {
@@ -465,10 +533,16 @@ func (s *Server) handleAdminCreateAccessCode(w http.ResponseWriter, r *http.Requ
 	}
 	code := normalizeAccessCode(req.Code)
 	if code == "" {
-		code = generateReadableCode()
+		var genErr error
+		code, genErr = generateReadableCode()
+		if genErr != nil {
+			log.Printf("[auth] generateReadableCode failed: %v", genErr)
+			writeError(w, http.StatusInternalServerError, "failed to generate access code")
+			return
+		}
 	}
-	if len(code) < 4 || len(code) > 64 {
-		writeError(w, http.StatusBadRequest, "access code must be 4–64 characters")
+	if len(code) < 8 || len(code) > 64 {
+		writeError(w, http.StatusBadRequest, "access code must be 8–64 characters")
 		return
 	}
 	label := strings.TrimSpace(req.Label)
@@ -477,6 +551,9 @@ func (s *Server) handleAdminCreateAccessCode(w http.ResponseWriter, r *http.Requ
 	}
 	var expAt *time.Time
 	if req.ExpiresHours > 0 {
+		if req.ExpiresHours > 24*365 {
+			req.ExpiresHours = 24 * 365
+		}
 		t := time.Now().Add(time.Duration(req.ExpiresHours) * time.Hour)
 		expAt = &t
 	}
@@ -494,7 +571,11 @@ func (s *Server) handleAdminCreateAccessCode(w http.ResponseWriter, r *http.Requ
 		&rec.ID, &rec.Label, &rec.CodePreview, &rec.Enabled, &dbExp, &rec.UseCount, &createdAt,
 	)
 	if err != nil {
-		writeError(w, http.StatusConflict, "that access code already exists")
+		var msg = "that access code already exists"
+		if errors.Is(err, context.DeadlineExceeded) {
+			msg = "database timeout"
+		}
+		writeError(w, http.StatusConflict, msg)
 		return
 	}
 	rec.CreatedAt = createdAt.UTC().Format(time.RFC3339)
@@ -502,7 +583,7 @@ func (s *Server) handleAdminCreateAccessCode(w http.ResponseWriter, r *http.Requ
 		sVal := dbExp.UTC().Format(time.RFC3339)
 		rec.ExpiresAt = &sVal
 	}
-	s.recordAuditFromRequest(r, "code_created", "info", adminActorFromRequest(r), rec.CodePreview, "Created access code for "+rec.Label)
+	s.recordAuditFromRequest(r, "code_created", "info", s.adminActorFromRequest(r), rec.CodePreview, "Created access code for "+rec.Label)
 	writeJSON(w, http.StatusCreated, map[string]any{
 		"code":   code,
 		"record": rec,
@@ -512,7 +593,7 @@ func (s *Server) handleAdminCreateAccessCode(w http.ResponseWriter, r *http.Requ
 func (s *Server) handleAdminUpdateAccessCode(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	if !s.isAdminAllowed(r) {
-		writeError(w, http.StatusForbidden, "admin access is only allowed from the internal network")
+		writeError(w, http.StatusForbidden, "admin access is only allowed from authorized internal hosts")
 		return
 	}
 	id, err := strconv.Atoi(strings.TrimSpace(r.PathValue("id")))
@@ -536,9 +617,9 @@ func (s *Server) handleAdminUpdateAccessCode(w http.ResponseWriter, r *http.Requ
 			return
 		}
 		if *req.Enabled {
-			s.recordAuditFromRequest(r, "code_enabled", "info", adminActorFromRequest(r), prev, "Re-enabled access code "+lbl)
+			s.recordAuditFromRequest(r, "code_enabled", "info", s.adminActorFromRequest(r), prev, "Re-enabled access code "+lbl)
 		} else {
-			s.recordAuditFromRequest(r, "code_revoked", "warn", adminActorFromRequest(r), prev, "Revoked access code "+lbl)
+			s.recordAuditFromRequest(r, "code_revoked", "warn", s.adminActorFromRequest(r), prev, "Revoked access code "+lbl)
 		}
 	}
 	if req.Label != nil {
@@ -557,7 +638,7 @@ func (s *Server) handleAdminUpdateAccessCode(w http.ResponseWriter, r *http.Requ
 func (s *Server) handleAdminDeleteAccessCode(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	if !s.isAdminAllowed(r) {
-		writeError(w, http.StatusForbidden, "admin access is only allowed from the internal network")
+		writeError(w, http.StatusForbidden, "admin access is only allowed from authorized internal hosts")
 		return
 	}
 	id, err := strconv.Atoi(strings.TrimSpace(r.PathValue("id")))
@@ -576,7 +657,7 @@ func (s *Server) handleAdminDeleteAccessCode(w http.ResponseWriter, r *http.Requ
 		writeError(w, http.StatusNotFound, "access code not found")
 		return
 	}
-	s.recordAuditFromRequest(r, "code_deleted", "warn", adminActorFromRequest(r), delPrev, "Deleted access code "+delLbl)
+	s.recordAuditFromRequest(r, "code_deleted", "warn", s.adminActorFromRequest(r), delPrev, "Deleted access code "+delLbl)
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
 

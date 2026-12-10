@@ -1,0 +1,71 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Contra Costa Water Watch — SWRCB Regulator Triage Pilot</title>
+  <meta name="description" content="Contra Costa County public water system registry, SAFER compliance overlay, SABL audit, and HSC 116275 unregistered water system triage workbench." />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <header class="topbar">
+      <div class="brand">
+        <h1>Contra Costa Water Watch — Regulator Triage Workbench</h1>
+        <p>SWRCB DDW District 04 &amp; LPA07 Pilot · SABL + SDWIS + SAFER + Assessor Parcels + Census 2020 + 0.3 m USGS NAIP</p>
+      </div>
+      <div class="topbar-actions">
+        <button id="btnResetView" class="btn" type="button">Reset Map</button>
+        <button id="btnExportCsv" class="btn btn-primary" type="button">Export Inspection Queue (CSV)</button>
+      </div>
+    </header>
+
+    <section class="kpi-strip" id="kpiStrip" aria-label="County Registry Summary"></section>
+
+    <main class="workspace">
+      <section class="map-pane" aria-label="Interactive Contra Costa Water Systems Map">
+        <canvas id="mapCanvas"></canvas>
+
+        <div class="map-overlay-top">
+          <div class="layer-bar" role="group" aria-label="Map Layers">
+            <label class="layer-toggle"><input type="checkbox" id="chkSabl" checked /><span class="swatch" style="background:#0b5c8a"></span>Registered PWS (SABL)</label>
+            <label class="layer-toggle"><input type="checkbox" id="chkSafer" checked /><span class="swatch" style="background:#d97706"></span>SAFER Failing/At-Risk</label>
+            <label class="layer-toggle"><input type="checkbox" id="chkSsws" checked /><span class="swatch" style="background:#0d9488"></span>State Small (SSWS)</label>
+            <label class="layer-toggle"><input type="checkbox" id="chkPlss" /><span class="swatch" style="background:#ea580c"></span>PLSS Groundwater Risk</label>
+            <label class="layer-toggle"><input type="checkbox" id="chkRoads" checked /><span class="swatch" style="background:#94a3b8"></span>Highways &amp; Places</label>
+            <label class="layer-toggle"><input type="checkbox" id="chkCandidates" checked /><span class="swatch" style="background:#c2272d"></span>Flagged Candidates</label>
+          </div>
+
+          <div class="zoom-bar">
+            <button id="btnZoomIn" class="btn" type="button" title="Zoom in">+</button>
+            <button id="btnZoomOut" class="btn" type="button" title="Zoom out">−</button>
+          </div>
+        </div>
+
+        <div class="map-legend">
+          <span class="legend-item"><span class="swatch" style="background:#c2272d;border-radius:50%"></span>High Priority</span>
+          <span class="legend-item"><span class="swatch" style="background:#d97706;border-radius:50%"></span>Medium Priority</span>
+          <span class="legend-item"><span class="swatch" style="background:#2563eb;border-radius:50%"></span>Low / Gap Check</span>
+          <span class="legend-item"><span class="swatch" style="background:#0d9488;transform:rotate(45deg)"></span>SSWS (5–14 conn)</span>
+          <span class="legend-item"><span class="swatch" style="background:rgba(11,92,138,0.35);border:1px solid #0b5c8a"></span>Registered PWS</span>
+        </div>
+
+        <div class="coords-box" id="coordsBox">37.9200° N, 121.9500° W</div>
+        <div class="tooltip" id="mapTooltip"></div>
+      </section>
+
+      <aside class="side-pane" aria-label="Regulator Triage Panel">
+        <nav class="tabs" role="tablist">
+          <button class="tab-btn active" data-tab="triage" role="tab">Triage Queue</button>
+          <button class="tab-btn" data-tab="registered" role="tab">Registered PWS &amp; SAFER</button>
+          <button class="tab-btn" data-tab="audit" role="tab">Registry Audit &amp; NAIP CV</button>
+        </nav>
+
+        <div class="panel-body" id="panelBody">Loading Contra Costa datasets...</div>
+      </aside>
+    </main>
+  </div>
+
+  <script src="app.js"></script>
+</body>
+</html>

@@ -16,11 +16,21 @@ spec:
         app: water-sources
         {{- include "water-sources.labels" . | nindent 8 }}
     spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
       containers:
         - name: water-sources
           image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"
           imagePullPolicy: {{ .Values.image.pullPolicy }}
           args: ["serve"]
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
           ports:
             - name: http
               containerPort: {{ .Values.port }}
@@ -37,13 +47,29 @@ spec:
             - name: ACCESS_GATE_HOSTS
               value: "{{ .Values.accessGateHosts }}"
             {{- end }}
+            {{- if .Values.internalAllowedHosts }}
+            - name: INTERNAL_ALLOWED_HOSTS
+              value: "{{ .Values.internalAllowedHosts }}"
+            {{- end }}
             {{- if .Values.adminAllowedEmails }}
             - name: ADMIN_ALLOWED_EMAILS
               value: "{{ .Values.adminAllowedEmails }}"
             {{- end }}
+            {{- if .Values.cfAccessTeamDomain }}
+            - name: CF_ACCESS_TEAM_DOMAIN
+              value: "{{ .Values.cfAccessTeamDomain }}"
+            {{- end }}
+            {{- if .Values.cfAccessAud }}
+            - name: CF_ACCESS_AUD
+              value: "{{ .Values.cfAccessAud }}"
+            {{- end }}
           envFrom:
             - secretRef:
                 name: {{ .Values.dbSecretName }}
+            {{- if .Values.securitySecretName }}
+            - secretRef:
+                name: {{ .Values.securitySecretName }}
+            {{- end }}
           resources:
             {{- toYaml .Values.resources | nindent 12 }}
           readinessProbe:

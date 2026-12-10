@@ -9,6 +9,15 @@ import (
 	"time"
 )
 
+const (
+	maxAuditDedupEntries = 4096
+	auditQueueCapacity   = 256
+)
+
+type auditEventItem struct {
+	eventType, severity, host, actor, codePreview, ip, country, ua, path, detail string
+}
+
 // AuditEventRecord represents one row from access_audit_events.
 type AuditEventRecord struct {
 	ID          int64  `json:"id"`
@@ -27,15 +36,15 @@ type AuditEventRecord struct {
 
 // AuditSummary summarizes 24h & 7d security and usage metrics.
 type AuditSummary struct {
-	Logins24h      int `json:"logins24h"`
-	Failed24h      int `json:"failed24h"`
-	Blocked24h     int `json:"blocked24h"`
-	Lookups24h     int `json:"lookups24h"`
-	SSOVisits24h   int `json:"ssoVisits24h"`
-	UniqueIPs24h   int `json:"uniqueIps24h"`
-	Events7d       int `json:"events7d"`
-	ActiveCodes    int `json:"activeCodes"`
-	TotalCodes     int `json:"totalCodes"`
+	Logins24h    int `json:"logins24h"`
+	Failed24h    int `json:"failed24h"`
+	Blocked24h   int `json:"blocked24h"`
+	Lookups24h   int `json:"lookups24h"`
+	SSOVisits24h int `json:"ssoVisits24h"`
+	UniqueIPs24h int `json:"uniqueIps24h"`
+	Events7d     int `json:"events7d"`
+	ActiveCodes  int `json:"activeCodes"`
+	TotalCodes   int `json:"totalCodes"`
 }
 
 // AuditLogResponse is returned by GET /api/admin/audit.
@@ -46,8 +55,10 @@ type AuditLogResponse struct {
 }
 
 func requestHost(r *http.Request) string {
-	if xfh := normalizeHost(r.Header.Get("X-Forwarded-Host")); xfh != "" {
-		return xfh
+	if isTrustedProxy(r) {
+		if xfh := normalizeHost(r.Header.Get("X-Forwarded-Host")); xfh != "" {
+			return xfh
+		}
 	}
 	return normalizeHost(r.Host)
 }
@@ -97,9 +108,12 @@ func summarizeUserAgent(ua string) string {
 	return u
 }
 
-func adminActorFromRequest(r *http.Request) string {
-	if e := strings.TrimSpace(r.Header.Get("Cf-Access-Authenticated-User-Email")); e != "" {
-		return e
+func (s *Server) adminActorFromRequest(r *http.Request) string {
+	if email, ok := s.verifiedCFEmail(r); ok && email != "" {
+		return email
+	}
+	if s.hasInternalServiceToken(r) {
+		return "Internal Service"
 	}
 	return "LAN Admin"
 }
@@ -118,6 +132,16 @@ func (s *Server) shouldLogDeduped(key string, window time.Duration) bool {
 			}
 		}
 	}
+	if len(s.auditDedup) >= maxAuditDedupEntries {
+		evict := len(s.auditDedup) - maxAuditDedupEntries/2
+		for k := range s.auditDedup {
+			delete(s.auditDedup, k)
+			evict--
+			if evict <= 0 {
+				break
+			}
+		}
+	}
 	if prev, ok := s.auditDedup[key]; ok && now.Sub(prev) < window {
 		return false
 	}
@@ -125,7 +149,35 @@ func (s *Server) shouldLogDeduped(key string, window time.Duration) bool {
 	return true
 }
 
-// recordAuditEvent persists an access/security audit record asynchronously so it never adds request latency.
+func (s *Server) startAuditWorker() {
+	s.auditWorkerOnce.Do(func() {
+		s.auditCh = make(chan auditEventItem, auditQueueCapacity)
+		go func() {
+			var lastPrune time.Time
+			for item := range s.auditCh {
+				if s.pool == nil {
+					continue
+				}
+				ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+				_, _ = s.pool.Exec(ctx, `
+					INSERT INTO access_audit_events (
+						event_type, severity, host, actor, code_preview, client_ip, country, user_agent, path, detail
+					) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+				`, item.eventType, item.severity, item.host, item.actor, item.codePreview,
+					item.ip, item.country, item.ua, item.path, item.detail)
+				// Periodically enforce 90-day audit log retention.
+				if time.Since(lastPrune) > 6*time.Hour {
+					_, _ = s.pool.Exec(ctx, `DELETE FROM access_audit_events WHERE created_at < NOW() - INTERVAL '90 days'`)
+					lastPrune = time.Now()
+				}
+				cancel()
+			}
+		}()
+	})
+}
+
+// recordAuditEvent enqueues an audit record onto a bounded background worker channel so it never
+// adds request latency or spawns unbounded goroutines under burst traffic.
 func (s *Server) recordAuditEvent(eventType, severity, host, actor, codePreview, ip, country, ua, path, detail string) {
 	if s.pool == nil {
 		return
@@ -139,18 +191,36 @@ func (s *Server) recordAuditEvent(eventType, severity, host, actor, codePreview,
 	if len(actor) > 100 {
 		actor = actor[:100]
 	}
-	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-		defer cancel()
-		_, _ = s.pool.Exec(ctx, `
-			INSERT INTO access_audit_events (
-				event_type, severity, host, actor, code_preview, client_ip, country, user_agent, path, detail
-			) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
-		`, eventType, severity, host, actor, codePreview, ip, country, ua, path, detail)
-	}()
+	if len(host) > 120 {
+		host = host[:120]
+	}
+	s.startAuditWorker()
+	select {
+	case s.auditCh <- auditEventItem{
+		eventType:   eventType,
+		severity:    severity,
+		host:        host,
+		actor:       actor,
+		codePreview: codePreview,
+		ip:          ip,
+		country:     country,
+		ua:          ua,
+		path:        path,
+		detail:      detail,
+	}:
+	default:
+		// Drop cleanly if audit channel is saturated rather than exhausting memory/goroutines.
+	}
 }
 
 func (s *Server) recordAuditFromRequest(r *http.Request, eventType, severity, actor, codePreview, detail string) {
+	country := ""
+	if isTrustedProxy(r) {
+		country = strings.ToUpper(strings.TrimSpace(r.Header.Get("CF-IPCountry")))
+		if len(country) > 8 {
+			country = country[:8]
+		}
+	}
 	s.recordAuditEvent(
 		eventType,
 		severity,
@@ -158,7 +228,7 @@ func (s *Server) recordAuditFromRequest(r *http.Request, eventType, severity, ac
 		actor,
 		codePreview,
 		clientIP(r),
-		strings.ToUpper(strings.TrimSpace(r.Header.Get("CF-IPCountry"))),
+		country,
 		summarizeUserAgent(r.UserAgent()),
 		r.URL.Path,
 		detail,
@@ -168,7 +238,7 @@ func (s *Server) recordAuditFromRequest(r *http.Request, eventType, severity, ac
 func (s *Server) handleAdminListAudit(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	if !s.isAdminAllowed(r) {
-		writeError(w, http.StatusForbidden, "admin access is only allowed from the internal network")
+		writeError(w, http.StatusForbidden, "admin access is only allowed from authorized internal hosts")
 		return
 	}
 	limit := 150
@@ -255,12 +325,11 @@ func (s *Server) handleAdminListAudit(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, resp)
 }
 
-// handleAdminIngestAudit accepts internal audit events from companion services on the cluster
-// (e.g. SSO login / portal access events) so all security events live in one persistent table.
+// handleAdminIngestAudit accepts internal audit events from companion services on the cluster.
 func (s *Server) handleAdminIngestAudit(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	if !s.isAdminAllowed(r) {
-		writeError(w, http.StatusForbidden, "admin access is only allowed from the internal network")
+		writeError(w, http.StatusForbidden, "admin access is only allowed from authorized internal hosts")
 		return
 	}
 	var req struct {
@@ -283,8 +352,10 @@ func (s *Server) handleAdminIngestAudit(w http.ResponseWriter, r *http.Request) 
 		writeError(w, http.StatusBadRequest, "eventType required")
 		return
 	}
-	sev := strings.TrimSpace(req.Severity)
-	if sev == "" {
+	sev := strings.ToLower(strings.TrimSpace(req.Severity))
+	switch sev {
+	case "info", "warn", "alert":
+	default:
 		sev = "info"
 	}
 	s.recordAuditEvent(

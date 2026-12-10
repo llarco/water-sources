@@ -64,11 +64,15 @@ export const AccessAdminModal: React.FC<AccessAdminModalProps> = ({ open, onClos
   }, []);
 
   useEffect(() => {
-    if (open) {
-      setNewlyCreatedCode(null);
-      loadCodes();
-    }
-  }, [open, loadCodes]);
+    if (!open) return;
+    setNewlyCreatedCode(null);
+    loadCodes();
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [open, loadCodes, onClose]);
 
   if (!open) return null;
 

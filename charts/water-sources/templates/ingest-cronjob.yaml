@@ -20,12 +20,22 @@ spec:
             app: water-sources-ingest
             {{- include "water-sources.labels" . | nindent 12 }}
         spec:
+          automountServiceAccountToken: false
+          securityContext:
+            runAsNonRoot: true
+            seccompProfile:
+              type: RuntimeDefault
           restartPolicy: OnFailure
           containers:
             - name: ingest
               image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"
               imagePullPolicy: {{ .Values.image.pullPolicy }}
               args: ["ingest"]
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: ["ALL"]
               env:
                 - name: INGEST_COUNTIES
                   value: "{{ .Values.ingestCounties }}"

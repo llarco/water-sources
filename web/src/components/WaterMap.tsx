@@ -1,6 +1,7 @@
 import React, { useEffect, useRef } from "react";
 import maplibregl, { type StyleSpecification } from "maplibre-gl";
 import { vectorTileTemplate } from "../api/water";
+import { escapeHtml, safeCssColor } from "../utils/url";
 import type {
   AppSection,
   BasemapId,
@@ -408,8 +409,8 @@ export const WaterMap: React.FC<WaterMapProps> = ({
         .setLngLat([lk.query.lon, lk.query.lat])
         .setPopup(
           new maplibregl.Popup({ offset: 14, closeButton: false }).setHTML(
-            `<div class="text-xs font-semibold text-white">${lk.query.matchedAddress}</div>
-             <div class="mt-0.5 text-[10px] text-slate-400">${lk.query.geocoder}</div>`,
+            `<div class="text-xs font-semibold text-white">${escapeHtml(lk.query.matchedAddress)}</div>
+             <div class="mt-0.5 text-[10px] text-slate-400">${escapeHtml(lk.query.geocoder)}</div>`,
           ),
         )
         .addTo(map);
@@ -1176,16 +1177,16 @@ export const WaterMap: React.FC<WaterMapProps> = ({
       const p = feat.properties ?? {};
       const coords = (feat.geometry as GeoJSON.Point).coordinates as [number, number];
       const ftype = String(p.featureType ?? "").replace(/_/g, " ");
-      const color = featureTypeColor(String(p.featureType ?? ""));
+      const color = safeCssColor(featureTypeColor(String(p.featureType ?? "")));
       hoverPopup
         .setLngLat(coords)
         .setHTML(
           `<div class="flex items-center gap-1.5">
              <span style="background:${color}" class="inline-block h-2 w-2 rounded-full"></span>
-             <span class="text-[10px] font-semibold uppercase tracking-wider text-slate-300">${ftype}</span>
+             <span class="text-[10px] font-semibold uppercase tracking-wider text-slate-300">${escapeHtml(ftype)}</span>
            </div>
-           <div class="mt-0.5 text-xs font-semibold text-white">${p.name ?? ""}</div>
-           ${p.watershed ? `<div class="text-[10px] text-slate-400">${p.watershed}</div>` : ""}`,
+           <div class="mt-0.5 text-xs font-semibold text-white">${escapeHtml(p.name)}</div>
+           ${p.watershed ? `<div class="text-[10px] text-slate-400">${escapeHtml(p.watershed)}</div>` : ""}`,
         )
         .addTo(map);
     });
@@ -1204,9 +1205,9 @@ export const WaterMap: React.FC<WaterMapProps> = ({
         hoverPopup
           .setLngLat(e.lngLat)
           .setHTML(
-            `<div class="text-[10px] font-semibold uppercase tracking-wider text-sky-400">${acc}</div>
-             <div class="mt-0.5 text-xs font-semibold text-white">${p.name ?? ""}</div>
-             <div class="text-[10px] text-slate-400">${p.operator ?? ""} ${p.lengthMiles ? `· ${p.lengthMiles} mi` : ""}</div>`,
+            `<div class="text-[10px] font-semibold uppercase tracking-wider text-sky-400">${escapeHtml(acc)}</div>
+             <div class="mt-0.5 text-xs font-semibold text-white">${escapeHtml(p.name)}</div>
+             <div class="text-[10px] text-slate-400">${escapeHtml(p.operator)}${p.lengthMiles ? ` · ${escapeHtml(p.lengthMiles)} mi` : ""}</div>`,
           )
           .addTo(map);
       });
@@ -1228,10 +1229,10 @@ export const WaterMap: React.FC<WaterMapProps> = ({
           .setHTML(
             `<div class="flex items-center gap-1.5">
                <span style="background:${badgeColor}" class="inline-block h-2 w-2 rounded-full"></span>
-               <span class="text-[10px] font-semibold uppercase tracking-wider text-rose-300">${p.agency ?? "EPA / Military Site"}</span>
+               <span class="text-[10px] font-semibold uppercase tracking-wider text-rose-300">${escapeHtml(p.agency ?? "EPA / Military Site")}</span>
              </div>
-             <div class="mt-0.5 text-xs font-semibold text-white">${p.name ?? ""}</div>
-             <div class="text-[10px] text-slate-400">${p.status ?? ""}${p.affectedMedia ? ` · ${p.affectedMedia}` : ""}</div>`,
+             <div class="mt-0.5 text-xs font-semibold text-white">${escapeHtml(p.name)}</div>
+             <div class="text-[10px] text-slate-400">${escapeHtml(p.status)}${p.affectedMedia ? ` · ${escapeHtml(p.affectedMedia)}` : ""}</div>`,
           )
           .addTo(map);
       });
@@ -1246,13 +1247,13 @@ export const WaterMap: React.FC<WaterMapProps> = ({
       const feat = e.features?.[0];
       if (!feat) return;
       const p = feat.properties ?? {};
-      const maxVal = p.maxResultNgL ? ` · Max ${p.maxResultNgL} ng/L` : "";
+      const maxVal = p.maxResultNgL ? ` · Max ${escapeHtml(p.maxResultNgL)} ng/L` : "";
       hoverPopup
         .setLngLat(e.lngLat)
         .setHTML(
           `<div class="text-[10px] font-semibold uppercase tracking-wider text-fuchsia-300">${p.source === "epa_ucmr" ? "EPA UCMR PFAS Detection" : "SWRCB GAMA PFAS Well"}</div>
-           <div class="mt-0.5 text-xs font-semibold text-white">${p.name ?? ""}</div>
-           <div class="text-[10px] text-slate-400">${p.contaminants ?? ""}${maxVal}</div>`,
+           <div class="mt-0.5 text-xs font-semibold text-white">${escapeHtml(p.name)}</div>
+           <div class="text-[10px] text-slate-400">${escapeHtml(p.contaminants)}${maxVal}</div>`,
         )
         .addTo(map);
     });
@@ -1272,9 +1273,9 @@ export const WaterMap: React.FC<WaterMapProps> = ({
         hoverPopup
           .setLngLat(e.lngLat)
           .setHTML(
-            `<div class="text-[10px] font-semibold uppercase tracking-wider text-cyan-300">${badge}${diam ? ` · ${diam}"` : ""}</div>
-             <div class="mt-0.5 text-xs font-semibold text-white">${p.streetName ?? ""}</div>
-             <div class="text-[10px] text-slate-400">${p.fromStreet && p.toStreet ? `${p.fromStreet} – ${p.toStreet}` : (p.fromStreet || p.material || "Public Water Main GIS")}</div>`,
+            `<div class="text-[10px] font-semibold uppercase tracking-wider text-cyan-300">${badge}${diam ? ` · ${escapeHtml(diam)}"` : ""}</div>
+             <div class="mt-0.5 text-xs font-semibold text-white">${escapeHtml(p.streetName)}</div>
+             <div class="text-[10px] text-slate-400">${p.fromStreet && p.toStreet ? `${escapeHtml(p.fromStreet)} – ${escapeHtml(p.toStreet)}` : escapeHtml(p.fromStreet || p.material || "Public Water Main GIS")}</div>`,
           )
           .addTo(map);
       });
@@ -1298,10 +1299,10 @@ export const WaterMap: React.FC<WaterMapProps> = ({
           .setHTML(
             `<div class="flex items-center gap-1.5">
                <span style="background:${color}" class="inline-block h-2 w-2 rounded-full"></span>
-               <span class="text-[10px] font-semibold uppercase tracking-wider text-slate-300">${tier} Priority · Score ${p.compositeScore ?? ""}</span>
+               <span class="text-[10px] font-semibold uppercase tracking-wider text-slate-300">${escapeHtml(tier)} Priority · Score ${escapeHtml(p.compositeScore)}</span>
              </div>
-             <div class="mt-0.5 text-xs font-semibold text-white">${p.name ?? p.candidateId ?? ""}</div>
-             <div class="text-[10px] text-slate-400">${p.triageBucket ?? ""} · ${p.county ?? ""}</div>`,
+             <div class="mt-0.5 text-xs font-semibold text-white">${escapeHtml(p.name ?? p.candidateId)}</div>
+             <div class="text-[10px] text-slate-400">${escapeHtml(p.triageBucket)} · ${escapeHtml(p.county)}</div>`,
           )
           .addTo(map);
       });
@@ -1320,8 +1321,8 @@ export const WaterMap: React.FC<WaterMapProps> = ({
         .setLngLat(e.lngLat)
         .setHTML(
           `<div class="text-[10px] font-semibold uppercase tracking-wider text-teal-300">State Small Water System (SSWS)</div>
-           <div class="mt-0.5 text-xs font-semibold text-white">${p.name ?? ""}</div>
-           <div class="text-[10px] text-slate-400">${p.county ?? ""}${p.connections ? ` · ${p.connections} conn` : ""}${p.combinedRisk ? ` · Risk: ${p.combinedRisk}` : ""}</div>`,
+           <div class="mt-0.5 text-xs font-semibold text-white">${escapeHtml(p.name)}</div>
+           <div class="text-[10px] text-slate-400">${escapeHtml(p.county)}${p.connections ? ` · ${escapeHtml(p.connections)} conn` : ""}${p.combinedRisk ? ` · Risk: ${escapeHtml(p.combinedRisk)}` : ""}</div>`,
         )
         .addTo(map);
     });
@@ -1342,10 +1343,10 @@ export const WaterMap: React.FC<WaterMapProps> = ({
         .setHTML(
           `<div class="flex items-center gap-1.5">
              <span style="background:${badgeColor}" class="inline-block h-2 w-2 rounded-full"></span>
-             <span class="text-[10px] font-semibold uppercase tracking-wider text-rose-200">SAFER ${statusText}</span>
+             <span class="text-[10px] font-semibold uppercase tracking-wider text-rose-200">SAFER ${escapeHtml(statusText)}</span>
            </div>
-           <div class="mt-0.5 text-xs font-semibold text-white">${p.name ?? ""}</div>
-           <div class="text-[10px] text-slate-400">${p.pwsid ?? ""} · ${p.county ?? ""}${p.population ? ` · Pop ${Number(p.population).toLocaleString()}` : ""}</div>`,
+           <div class="mt-0.5 text-xs font-semibold text-white">${escapeHtml(p.name)}</div>
+           <div class="text-[10px] text-slate-400">${escapeHtml(p.pwsid)} · ${escapeHtml(p.county)}${p.population ? ` · Pop ${escapeHtml(Number(p.population).toLocaleString())}` : ""}</div>`,
         )
         .addTo(map);
     });

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log"
+	"math"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -44,34 +45,56 @@ type Server struct {
 	lookupLimiter  *ipRateLimiter
 	suggestLimiter *ipRateLimiter
 	loginLimiter   *ipRateLimiter
+	tileLimiter    *ipRateLimiter
+	triageLimiter  *ipRateLimiter
+	naipLimiter    *ipRateLimiter
 
-	accessGateHosts    map[string]bool
-	adminAllowedEmails map[string]bool
-	accessKeyMu        sync.Mutex
-	accessSigningKey   []byte
-	auditDedupMu       sync.Mutex
-	auditDedup         map[string]time.Time
+	accessGateHosts      map[string]bool
+	internalAllowedHosts map[string]bool
+	adminAllowedEmails   map[string]bool
+	cfVerifier           *cfAccessVerifier
+	accessKeyMu          sync.Mutex
+	accessSigningKey     []byte
+	auditDedupMu         sync.Mutex
+	auditDedup           map[string]time.Time
+	auditWorkerOnce      sync.Once
+	auditCh              chan auditEventItem
+	naipFlightMu         sync.Mutex
+	naipFlight           map[string]*naipFlightCall
 
 	httpRequests  atomic.Int64
 	lookupQueries atomic.Int64
 }
 
+type naipFlightCall struct {
+	done chan struct{}
+	jpg  []byte
+	err  error
+}
+
 // New creates a configured Server.
 func New(pool *pgxpool.Pool, ingestor *ingest.Runner, staticDir string, ingestCounties []string) *Server {
-	return &Server{
-		pool:            pool,
-		geocoder:        geocode.NewClient(),
-		ingestor:        ingestor,
-		staticDir:       staticDir,
-		ingestCounties:  ingestCounties,
-		lookupCache:     newTTLPayloadCache(512),
-		suggestCache:    newTTLPayloadCache(256),
-		lookupLimiter:   newIPRateLimiter(30, 12),
-		suggestLimiter:  newIPRateLimiter(60, 20),
-		loginLimiter:    newIPRateLimiter(6, 10),
-		accessGateHosts:    parseAccessGateHosts(os.Getenv("ACCESS_GATE_HOSTS")),
-		adminAllowedEmails: parseAllowedEmails(os.Getenv("ADMIN_ALLOWED_EMAILS")),
+	s := &Server{
+		pool:                 pool,
+		geocoder:             geocode.NewClient(),
+		ingestor:             ingestor,
+		staticDir:            staticDir,
+		ingestCounties:       ingestCounties,
+		lookupCache:          newTTLPayloadCache(512),
+		suggestCache:         newTTLPayloadCache(256),
+		lookupLimiter:        newIPRateLimiter(30, 12),
+		suggestLimiter:       newIPRateLimiter(60, 20),
+		loginLimiter:         newIPRateLimiter(6, 10),
+		tileLimiter:          newIPRateLimiter(600, 120),
+		triageLimiter:        newIPRateLimiter(60, 20),
+		naipLimiter:          newIPRateLimiter(30, 12),
+		accessGateHosts:      parseHostSet(os.Getenv("ACCESS_GATE_HOSTS")),
+		internalAllowedHosts: parseHostSet(os.Getenv("INTERNAL_ALLOWED_HOSTS")),
+		adminAllowedEmails:   parseAllowedEmails(os.Getenv("ADMIN_ALLOWED_EMAILS")),
+		cfVerifier:           newCFAccessVerifierFromEnv(),
+		naipFlight:           make(map[string]*naipFlightCall),
 	}
+	return s
 }
 
 // WarmCache pre-computes the heavy /api/overview and /api/status payloads into RAM
@@ -129,10 +152,10 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/ingest", s.handleTriggerIngest)
 	mux.HandleFunc("/", s.handleSPA)
 
-	return gzipMiddleware(s.accessGateMiddleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	return securityHeadersMiddleware(gzipMiddleware(s.accessGateMiddleware(s.csrfProtectionMiddleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		s.httpRequests.Add(1)
 		mux.ServeHTTP(w, r)
-	})))
+	})))))
 }
 
 func writeJSON(w http.ResponseWriter, status int, payload any) {
@@ -149,7 +172,8 @@ func (s *Server) handleHealthz(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 3*time.Second)
 	defer cancel()
 	if err := s.pool.Ping(ctx); err != nil {
-		writeError(w, http.StatusServiceUnavailable, "postgres unavailable: "+err.Error())
+		log.Printf("[healthz] postgres ping failed: %v", err)
+		writeError(w, http.StatusServiceUnavailable, "database unavailable")
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"status": "ok"})
@@ -276,10 +300,11 @@ func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 	running, _ := s.ingestor.State()
 	payload, err := s.getOrBuildStatus(r.Context())
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		log.Printf("[status] build failed: %v", err)
+		writeError(w, http.StatusInternalServerError, "failed to load status")
 		return
 	}
-	cc := "public, max-age=15, stale-while-revalidate=30"
+	cc := s.cacheControl(r, 15, 30)
 	if running {
 		cc = "no-cache"
 	}
@@ -610,10 +635,11 @@ func (s *Server) rebuildOverviewCache(ctx context.Context) (*cachedPayload, erro
 func (s *Server) handleOverview(w http.ResponseWriter, r *http.Request) {
 	payload, err := s.getOrBuildOverview(r.Context())
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		log.Printf("[overview] build failed: %v", err)
+		writeError(w, http.StatusInternalServerError, "failed to load overview")
 		return
 	}
-	serveCachedJSON(w, r, payload, "public, max-age=120, stale-while-revalidate=600")
+	serveCachedJSON(w, r, payload, s.cacheControl(r, 120, 600))
 }
 
 func (s *Server) handleLookup(w http.ResponseWriter, r *http.Request) {
@@ -630,11 +656,19 @@ func (s *Server) handleLookup(w http.ResponseWriter, r *http.Request) {
 	latStr := strings.TrimSpace(r.URL.Query().Get("lat"))
 	lonStr := strings.TrimSpace(r.URL.Query().Get("lon"))
 	pwsid := strings.TrimSpace(r.URL.Query().Get("pwsid"))
+	if len(address) > 200 {
+		writeError(w, http.StatusBadRequest, "address too long")
+		return
+	}
+	if len(magicKey) > 256 || len(pwsid) > 32 {
+		writeError(w, http.StatusBadRequest, "invalid query parameter length")
+		return
+	}
 
 	if pwsid != "" {
 		cacheKey := "pwsid:" + strings.ToUpper(pwsid)
 		if cached := s.lookupCache.get(cacheKey); cached != nil {
-			serveCachedJSON(w, r, cached, "public, max-age=120")
+			serveCachedJSON(w, r, cached, s.cacheControl(r, 120, 0))
 			return
 		}
 		resp, err := s.lookupByPWSID(ctx, pwsid)
@@ -644,7 +678,7 @@ func (s *Server) handleLookup(w http.ResponseWriter, r *http.Request) {
 		}
 		if payload, err := buildCachedPayload(resp, 15*time.Minute); err == nil {
 			s.lookupCache.set(cacheKey, payload)
-			serveCachedJSON(w, r, payload, "public, max-age=120")
+			serveCachedJSON(w, r, payload, s.cacheControl(r, 120, 0))
 			return
 		}
 		writeJSON(w, http.StatusOK, resp)
@@ -658,7 +692,7 @@ func (s *Server) handleLookup(w http.ResponseWriter, r *http.Request) {
 	if latStr != "" && lonStr != "" {
 		lat, err1 := strconv.ParseFloat(latStr, 64)
 		lon, err2 := strconv.ParseFloat(lonStr, 64)
-		if err1 != nil || err2 != nil {
+		if err1 != nil || err2 != nil || math.IsNaN(lat) || math.IsInf(lat, 0) || math.IsNaN(lon) || math.IsInf(lon, 0) || lat < -90 || lat > 90 || lon < -180 || lon > 180 {
 			writeError(w, http.StatusBadRequest, "invalid lat/lon coordinates")
 			return
 		}
@@ -680,7 +714,7 @@ func (s *Server) handleLookup(w http.ResponseWriter, r *http.Request) {
 		}
 		cacheKey = fmt.Sprintf("pt:%.4f,%.4f:%s", lat, lon, strings.ToLower(address))
 		if cached := s.lookupCache.get(cacheKey); cached != nil {
-			serveCachedJSON(w, r, cached, "public, max-age=120")
+			serveCachedJSON(w, r, cached, s.cacheControl(r, 120, 0))
 			return
 		}
 		label := address
@@ -707,7 +741,7 @@ func (s *Server) handleLookup(w http.ResponseWriter, r *http.Request) {
 		}
 		cacheKey = "addr:" + strings.ToLower(address)
 		if cached := s.lookupCache.get(cacheKey); cached != nil {
-			serveCachedJSON(w, r, cached, "public, max-age=120")
+			serveCachedJSON(w, r, cached, s.cacheControl(r, 120, 0))
 			return
 		}
 		res, err := s.geocodeCached(ctx, address, magicKey)
@@ -734,22 +768,31 @@ func (s *Server) handleLookup(w http.ResponseWriter, r *http.Request) {
 	}
 	if payload, err := buildCachedPayload(resp, 15*time.Minute); err == nil {
 		s.lookupCache.set(cacheKey, payload)
-		serveCachedJSON(w, r, payload, "public, max-age=120")
+		serveCachedJSON(w, r, payload, s.cacheControl(r, 120, 0))
 		return
 	}
 	writeJSON(w, http.StatusOK, resp)
 }
 
 func (s *Server) handleSystem(w http.ResponseWriter, r *http.Request) {
+	if !s.lookupLimiter.allow(clientIP(r)) {
+		w.Header().Set("Retry-After", "10")
+		writeError(w, http.StatusTooManyRequests, "rate limit exceeded")
+		return
+	}
 	s.lookupQueries.Add(1)
 	pwsid := strings.TrimSpace(r.PathValue("pwsid"))
+	if len(pwsid) == 0 || len(pwsid) > 32 {
+		writeError(w, http.StatusBadRequest, "invalid pwsid")
+		return
+	}
 	if s.isPublicGatedRequest(r) && pwsid != "" {
 		_, lbl := s.validateSessionCookie(r.Context(), r)
 		s.recordAuditFromRequest(r, "water_lookup", "info", lbl, "", "Inspected water system "+strings.ToUpper(pwsid))
 	}
 	cacheKey := "pwsid:" + strings.ToUpper(pwsid)
 	if cached := s.lookupCache.get(cacheKey); cached != nil {
-		serveCachedJSON(w, r, cached, "public, max-age=120")
+		serveCachedJSON(w, r, cached, s.cacheControl(r, 120, 0))
 		return
 	}
 	resp, err := s.lookupByPWSID(r.Context(), pwsid)
@@ -759,7 +802,7 @@ func (s *Server) handleSystem(w http.ResponseWriter, r *http.Request) {
 	}
 	if payload, err := buildCachedPayload(resp, 15*time.Minute); err == nil {
 		s.lookupCache.set(cacheKey, payload)
-		serveCachedJSON(w, r, payload, "public, max-age=120")
+		serveCachedJSON(w, r, payload, s.cacheControl(r, 120, 0))
 		return
 	}
 	writeJSON(w, http.StatusOK, resp)
@@ -776,9 +819,12 @@ func (s *Server) handleSuggest(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]any{"suggestions": []any{}, "systems": []any{}})
 		return
 	}
+	if len(q) > 120 {
+		q = q[:120]
+	}
 	cacheKey := "suggest:" + strings.ToLower(q)
 	if cached := s.suggestCache.get(cacheKey); cached != nil {
-		serveCachedJSON(w, r, cached, "public, max-age=120")
+		serveCachedJSON(w, r, cached, s.cacheControl(r, 120, 0))
 		return
 	}
 	ctx := r.Context()
@@ -849,7 +895,7 @@ func (s *Server) handleSuggest(w http.ResponseWriter, r *http.Request) {
 	if suggestErr == nil && suggestComplete {
 		if payload, err := buildCachedPayload(resp, 10*time.Minute); err == nil {
 			s.suggestCache.set(cacheKey, payload)
-			serveCachedJSON(w, r, payload, "public, max-age=120")
+			serveCachedJSON(w, r, payload, s.cacheControl(r, 120, 0))
 			return
 		}
 	}
@@ -932,6 +978,11 @@ func (s *Server) filterCoveredSuggestions(ctx context.Context, raw []geocode.Sug
 }
 
 func (s *Server) handleWaterMains(w http.ResponseWriter, r *http.Request) {
+	if !s.lookupLimiter.allow(clientIP(r)) {
+		w.Header().Set("Retry-After", "5")
+		writeError(w, http.StatusTooManyRequests, "rate limit exceeded")
+		return
+	}
 	bboxStr := strings.TrimSpace(r.URL.Query().Get("bbox"))
 	parts := strings.Split(bboxStr, ",")
 	if len(parts) != 4 {
@@ -942,8 +993,13 @@ func (s *Server) handleWaterMains(w http.ResponseWriter, r *http.Request) {
 	minLat, e2 := strconv.ParseFloat(strings.TrimSpace(parts[1]), 64)
 	maxLon, e3 := strconv.ParseFloat(strings.TrimSpace(parts[2]), 64)
 	maxLat, e4 := strconv.ParseFloat(strings.TrimSpace(parts[3]), 64)
-	if e1 != nil || e2 != nil || e3 != nil || e4 != nil {
-		writeError(w, http.StatusBadRequest, "invalid bbox coordinates")
+	if e1 != nil || e2 != nil || e3 != nil || e4 != nil ||
+		math.IsNaN(minLon) || math.IsNaN(minLat) || math.IsNaN(maxLon) || math.IsNaN(maxLat) ||
+		math.IsInf(minLon, 0) || math.IsInf(minLat, 0) || math.IsInf(maxLon, 0) || math.IsInf(maxLat, 0) ||
+		minLon >= maxLon || minLat >= maxLat ||
+		minLon < -180 || maxLon > 180 || minLat < -90 || maxLat > 90 ||
+		(maxLon-minLon) > 2.5 || (maxLat-minLat) > 2.5 {
+		writeError(w, http.StatusBadRequest, "invalid or oversized bbox coordinates")
 		return
 	}
 	zoom, _ := strconv.ParseFloat(r.URL.Query().Get("zoom"), 64)
@@ -1188,10 +1244,20 @@ func (s *Server) handleSPA(w http.ResponseWriter, r *http.Request) {
 	}
 
 	clean := filepath.Clean(strings.TrimPrefix(r.URL.Path, "/"))
-	if clean == "." {
+	if clean == "." || strings.HasPrefix(clean, "..") || filepath.IsAbs(clean) {
 		clean = "index.html"
 	}
-	fullPath := filepath.Join(s.staticDir, clean)
+	absStatic, err1 := filepath.Abs(s.staticDir)
+	fullPath, err2 := filepath.Abs(filepath.Join(s.staticDir, clean))
+	if err1 != nil || err2 != nil {
+		writeError(w, http.StatusNotFound, "static frontend unavailable")
+		return
+	}
+	rel, relErr := filepath.Rel(absStatic, fullPath)
+	if relErr != nil || strings.HasPrefix(rel, "..") {
+		writeError(w, http.StatusForbidden, "invalid path")
+		return
+	}
 	if st, err := os.Stat(fullPath); err == nil && !st.IsDir() {
 		if strings.HasPrefix(clean, "assets"+string(filepath.Separator)) || strings.HasPrefix(clean, "assets/") {
 			w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")

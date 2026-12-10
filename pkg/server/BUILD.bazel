@@ -6,6 +6,7 @@ go_library(
         "access.go",
         "audit.go",
         "cache.go",
+        "cf_access.go",
         "env_queries.go",
         "lookup.go",
         "security.go",

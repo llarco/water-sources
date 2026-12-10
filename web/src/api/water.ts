@@ -121,7 +121,7 @@ export function loginWithAccessCode(code: string): Promise<AuthStatusResponse> {
   return fetchJSON<AuthStatusResponse>(apiUrl("api/auth/login"), {
     method: "POST",
     credentials: "same-origin",
-    headers: { "Content-Type": "application/json" },
+    headers: { "Content-Type": "application/json", "X-Requested-With": "fetch" },
     body: JSON.stringify({ code }),
   });
 }
@@ -130,6 +130,7 @@ export function logoutAccessSession(): Promise<{ ok: boolean }> {
   return fetchJSON<{ ok: boolean }>(apiUrl("api/auth/logout"), {
     method: "POST",
     credentials: "same-origin",
+    headers: { "X-Requested-With": "fetch" },
   });
 }
 
@@ -144,7 +145,7 @@ export function createAdminAccessCode(input: {
 }): Promise<{ code: string; record: AccessCodeRecord }> {
   return fetchJSON<{ code: string; record: AccessCodeRecord }>(apiUrl("api/admin/access-codes"), {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: { "Content-Type": "application/json", "X-Requested-With": "fetch" },
     body: JSON.stringify(input),
   });
 }
@@ -155,7 +156,7 @@ export function updateAdminAccessCode(
 ): Promise<{ ok: boolean }> {
   return fetchJSON<{ ok: boolean }>(apiUrl(`api/admin/access-codes/${id}`), {
     method: "PATCH",
-    headers: { "Content-Type": "application/json" },
+    headers: { "Content-Type": "application/json", "X-Requested-With": "fetch" },
     body: JSON.stringify(patch),
   });
 }
@@ -163,5 +164,6 @@ export function updateAdminAccessCode(
 export function deleteAdminAccessCode(id: number): Promise<{ ok: boolean }> {
   return fetchJSON<{ ok: boolean }>(apiUrl(`api/admin/access-codes/${id}`), {
     method: "DELETE",
+    headers: { "X-Requested-With": "fetch" },
   });
 }

@@ -13,6 +13,7 @@ import {
   ShieldAlert,
 } from "lucide-react";
 import { triageCandidateNaipUrl } from "../api/water";
+import { safeHttpUrl } from "../utils/url";
 import type {
   RegionSummary,
   ScreeningCandidate,
@@ -224,7 +225,11 @@ export const PotentialViolationsPanel: React.FC<PotentialViolationsPanelProps> =
       "Lat",
       "Lon",
     ];
-    const esc = (v: unknown) => `"${String(v ?? "").replace(/"/g, '""')}"`;
+    const esc = (v: unknown) => {
+      let s = String(v ?? "");
+      if (/^[=+\-@\t\r]/.test(s)) s = "'" + s;
+      return `"${s.replace(/"/g, '""')}"`;
+    };
     const lines = [cols.map(esc).join(",")];
     for (const c of filteredCandidates) {
       lines.push(
@@ -469,11 +474,11 @@ export const PotentialViolationsPanel: React.FC<PotentialViolationsPanelProps> =
                   {apn}
                 </span>
               ))}
-              {activeCandidate.assrUrl && (
+              {safeHttpUrl(activeCandidate.assrUrl) && (
                 <a
-                  href={activeCandidate.assrUrl}
+                  href={safeHttpUrl(activeCandidate.assrUrl)}
                   target="_blank"
-                  rel="noreferrer"
+                  rel="noopener noreferrer"
                   className="inline-flex items-center gap-1 text-[10px] font-semibold text-sky-400 hover:underline"
                 >
                   Assessor Record <ExternalLink className="h-3 w-3" />
@@ -661,7 +666,14 @@ export const PotentialViolationsPanel: React.FC<PotentialViolationsPanelProps> =
                 : "border-slate-700/80 bg-slate-900/80 text-slate-300 hover:border-slate-600"
             }`}
           >
-            All Covered ({data ? data.summary.unregisteredBucket.toLocaleString() : "…"})
+            All Covered (
+            {data
+              ? (
+                  data.regions?.reduce((acc, r) => acc + r.candidates, 0) ||
+                  data.summary.unregisteredBucket
+                ).toLocaleString()
+              : "…"}
+            )
           </button>
           {(data?.regions && data.regions.length > 0
             ? data.regions
@@ -670,7 +682,7 @@ export const PotentialViolationsPanel: React.FC<PotentialViolationsPanelProps> =
                 boardNumber: r.boardNumber,
                 shortName: r.shortName,
                 displayName: r.displayName,
-                candidates: 0,
+                candidates: -1,
                 high: 0,
               }))
           ).map((r) => (
@@ -684,7 +696,7 @@ export const PotentialViolationsPanel: React.FC<PotentialViolationsPanelProps> =
                   : "border-slate-700/80 bg-slate-900/80 text-slate-300 hover:border-slate-600"
               }`}
             >
-              R{r.boardNumber} · {r.shortName} ({r.candidates})
+              R{r.boardNumber} · {r.shortName} ({r.candidates < 0 ? "…" : r.candidates})
             </button>
           ))}
         </div>

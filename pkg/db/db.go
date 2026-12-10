@@ -27,13 +27,18 @@ var validDBName = regexp.MustCompile(`^[a-zA-Z_][a-zA-Z0-9_]*$`)
 
 // ConfigFromEnv builds a Config from environment variables synced into the pod.
 func ConfigFromEnv() Config {
+	host := envOr("POSTGRES_HOST", "localhost")
+	password := strings.TrimSpace(os.Getenv("POSTGRES_PASSWORD"))
+	if password == "" && (host == "localhost" || host == "127.0.0.1") {
+		password = "postgres"
+	}
 	return Config{
-		Host:     envOr("POSTGRES_HOST", "localhost"),
+		Host:     host,
 		Port:     envOr("POSTGRES_PORT", "5432"),
 		User:     envOr("POSTGRES_USER", "postgres"),
-		Password: envOr("POSTGRES_PASSWORD", "postgres"),
+		Password: password,
 		Database: envOr("POSTGRES_DB", "water_sources"),
-		SSLMode:  envOr("POSTGRES_SSLMODE", "disable"),
+		SSLMode:  envOr("POSTGRES_SSLMODE", "prefer"),
 	}
 }
 

@@ -14,6 +14,11 @@ import (
 // via ST_AsMVT / ST_AsMVTGeom / ST_TileEnvelope for high-scale map layers (water_mains,
 // service_boundaries, groundwater_basins) with aggressive HTTP caching & gzip compression.
 func (s *Server) handleVectorTile(w http.ResponseWriter, r *http.Request) {
+	if !s.tileLimiter.allow(clientIP(r)) {
+		w.Header().Set("Retry-After", "5")
+		http.Error(w, "rate limit exceeded", http.StatusTooManyRequests)
+		return
+	}
 	layer := strings.ToLower(strings.TrimSpace(r.PathValue("layer")))
 	zStr := r.PathValue("z")
 	xStr := r.PathValue("x")
@@ -32,7 +37,7 @@ func (s *Server) handleVectorTile(w http.ResponseWriter, r *http.Request) {
 	case "water_mains":
 		if z < 11 {
 			w.Header().Set("Content-Type", "application/vnd.mapbox-vector-tile")
-			w.Header().Set("Cache-Control", "public, max-age=3600")
+			w.Header().Set("Cache-Control", s.cacheControl(r, 3600, 0))
 			w.WriteHeader(http.StatusNoContent)
 			return
 		}
@@ -262,7 +267,7 @@ func (s *Server) handleVectorTile(w http.ResponseWriter, r *http.Request) {
 	}
 
 	w.Header().Set("Content-Type", "application/vnd.mapbox-vector-tile")
-	w.Header().Set("Cache-Control", "public, max-age=3600, stale-while-revalidate=86400")
+	w.Header().Set("Cache-Control", s.cacheControl(r, 3600, 86400))
 	w.Header().Set("Vary", "Accept-Encoding")
 	if len(tile) == 0 {
 		w.WriteHeader(http.StatusNoContent)

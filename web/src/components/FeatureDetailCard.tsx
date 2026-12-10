@@ -1,4 +1,5 @@
 import React from "react";
+import { safeHttpUrl } from "../utils/url";
 import { AlertTriangle, ExternalLink, FlaskConical, MapPin, Waves, X } from "lucide-react";
 import type { SelectedMapItem } from "../types/water";
 
@@ -289,11 +290,11 @@ export const FeatureDetailCard: React.FC<FeatureDetailCardProps> = ({
         ) : (
           <span className="text-[10px] text-slate-500">{item.dataSource}</span>
         )}
-        {item.sourceUrl && (
+        {safeHttpUrl(item.sourceUrl) && (
           <a
-            href={item.sourceUrl}
+            href={safeHttpUrl(item.sourceUrl)}
             target="_blank"
-            rel="noreferrer"
+            rel="noopener noreferrer"
             className="inline-flex items-center gap-1 text-xs font-medium text-sky-300 hover:text-sky-200"
           >
             Public Source

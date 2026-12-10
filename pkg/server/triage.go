@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
 	"log"
 	"net/http"
@@ -151,6 +152,11 @@ type TriageOverviewResponse struct {
 }
 
 func (s *Server) handleTriageOverview(w http.ResponseWriter, r *http.Request) {
+	if !s.triageLimiter.allow(clientIP(r)) {
+		w.Header().Set("Retry-After", "5")
+		writeError(w, http.StatusTooManyRequests, "rate limit exceeded")
+		return
+	}
 	regionCode := strings.ToUpper(strings.TrimSpace(r.URL.Query().Get("region")))
 	if regionCode == "ALL" {
 		regionCode = ""
@@ -159,10 +165,29 @@ func (s *Server) handleTriageOverview(w http.ResponseWriter, r *http.Request) {
 	if county == "ALL" {
 		county = ""
 	}
+	// Validate region & county against known catalog allowlist before caching to prevent cache churn.
+	if regionCode != "" {
+		valid := false
+		for _, reg := range catalog.SWRCBRegions {
+			if strings.EqualFold(reg.Code, regionCode) {
+				regionCode = reg.Code
+				valid = true
+				break
+			}
+		}
+		if !valid {
+			writeError(w, http.StatusBadRequest, "unknown SWRCB region")
+			return
+		}
+	}
+	if county != "" && catalog.CountyFIPS[county] == "" {
+		writeError(w, http.StatusBadRequest, "unknown county")
+		return
+	}
 
 	cacheKey := "triage:" + regionCode + ":" + county
 	if cached := s.lookupCache.get(cacheKey); cached != nil {
-		serveCachedJSON(w, r, cached, "public, max-age=120, stale-while-revalidate=300")
+		serveCachedJSON(w, r, cached, s.cacheControl(r, 120, 300))
 		return
 	}
 
@@ -452,17 +477,22 @@ func (s *Server) handleTriageOverview(w http.ResponseWriter, r *http.Request) {
 
 	if payload, err := buildCachedPayload(resp, 5*time.Minute); err == nil {
 		s.lookupCache.set(cacheKey, payload)
-		serveCachedJSON(w, r, payload, "public, max-age=120, stale-while-revalidate=300")
+		serveCachedJSON(w, r, payload, s.cacheControl(r, 120, 300))
 		return
 	}
 	writeJSON(w, http.StatusOK, resp)
 }
 
 // handleTriageCandidateNAIP serves the 0.3 m USGS NAIP JPEG chip for a screening candidate,
-// fetching & scoring on-demand via pure Go NAIP CV if not already cached in Postgres.
+// fetching & scoring on-demand via pure Go NAIP CV (deduplicated per candidate) if not yet cached.
 func (s *Server) handleTriageCandidateNAIP(w http.ResponseWriter, r *http.Request) {
+	if !s.naipLimiter.allow(clientIP(r)) {
+		w.Header().Set("Retry-After", "5")
+		http.Error(w, "rate limit exceeded", http.StatusTooManyRequests)
+		return
+	}
 	id := strings.TrimSpace(r.PathValue("id"))
-	if id == "" {
+	if id == "" || len(id) > 32 {
 		http.Error(w, "candidate id required", http.StatusBadRequest)
 		return
 	}
@@ -481,34 +511,65 @@ func (s *Server) handleTriageCandidateNAIP(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	if len(jpg) == 0 {
-		// On-demand USGS NAIP fetch + pure Go CV scoring so every candidate gets a chip!
-		halfW := 120.0
-		if track != "Census Residential Cluster" {
-			halfW = 95.0
+		// Singleflight deduplication per candidate_id so concurrent requests share one USGS fetch.
+		s.naipFlightMu.Lock()
+		call, inFlight := s.naipFlight[id]
+		if !inFlight {
+			call = &naipFlightCall{done: make(chan struct{})}
+			s.naipFlight[id] = call
 		}
-		httpClient := &http.Client{Timeout: 25 * time.Second}
-		metrics, freshJPG, ferr := ingest.FetchAndAnalyzeNAIP(ctx, httpClient, lat, lon, halfW)
-		if ferr != nil || len(freshJPG) == 0 {
-			log.Printf("[triage/naip] on-demand fetch failed for %s: %v", id, ferr)
+		s.naipFlightMu.Unlock()
+
+		if inFlight {
+			select {
+			case <-call.done:
+			case <-ctx.Done():
+				http.Error(w, "request canceled", http.StatusRequestTimeout)
+				return
+			}
+		} else {
+			halfW := 120.0
+			if track != "Census Residential Cluster" {
+				halfW = 95.0
+			}
+			fetchCtx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
+			httpClient := &http.Client{Timeout: 25 * time.Second}
+			metrics, freshJPG, ferr := ingest.FetchAndAnalyzeNAIP(fetchCtx, httpClient, lat, lon, halfW)
+			cancel()
+			if ferr != nil || len(freshJPG) == 0 {
+				call.err = ferr
+				log.Printf("[triage/naip] on-demand fetch failed for %s: %v", id, ferr)
+			} else {
+				call.jpg = freshJPG
+				cvJSON, _ := json.Marshal(metrics)
+				comp, tier := ingest.ComputeCompositeScore(vecScore, metrics.CVScore, true)
+				dbCtx, dbCancel := context.WithTimeout(context.Background(), 5*time.Second)
+				_, _ = s.pool.Exec(dbCtx, `
+					UPDATE screening_candidates
+					SET cv_score = $2,
+						composite_score = $3,
+						priority_tier = $4,
+						naip_cv_json = $5::jsonb,
+						naip_jpeg = $6,
+						updated_at = NOW()
+					WHERE candidate_id = $1
+				`, id, metrics.CVScore, comp, tier, string(cvJSON), freshJPG)
+				dbCancel()
+			}
+			close(call.done)
+			s.naipFlightMu.Lock()
+			delete(s.naipFlight, id)
+			s.naipFlightMu.Unlock()
+		}
+
+		if call.err != nil || len(call.jpg) == 0 {
 			http.Error(w, "NAIP imagery temporarily unavailable", http.StatusBadGateway)
 			return
 		}
-		jpg = freshJPG
-		cvJSON, _ := json.Marshal(metrics)
-		comp, tier := ingest.ComputeCompositeScore(vecScore, metrics.CVScore, true)
-		_, _ = s.pool.Exec(ctx, `
-			UPDATE screening_candidates
-			SET cv_score = $2,
-				composite_score = $3,
-				priority_tier = $4,
-				naip_cv_json = $5::jsonb,
-				naip_jpeg = $6,
-				updated_at = NOW()
-			WHERE candidate_id = $1
-		`, id, metrics.CVScore, comp, tier, string(cvJSON), jpg)
+		jpg = call.jpg
 	}
 	w.Header().Set("Content-Type", "image/jpeg")
-	w.Header().Set("Cache-Control", "public, max-age=86400")
+	w.Header().Set("Cache-Control", s.cacheControl(r, 86400, 0))
 	w.Header().Set("Content-Length", strconv.Itoa(len(jpg)))
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write(jpg)
@@ -517,7 +578,16 @@ func (s *Server) handleTriageCandidateNAIP(w http.ResponseWriter, r *http.Reques
 // handleTriageCandidateDetail returns up-to-date metadata & NAIP CV metrics for one candidate
 // (useful right after on-demand NAIP chip scoring).
 func (s *Server) handleTriageCandidateDetail(w http.ResponseWriter, r *http.Request) {
+	if !s.triageLimiter.allow(clientIP(r)) {
+		w.Header().Set("Retry-After", "5")
+		writeError(w, http.StatusTooManyRequests, "rate limit exceeded")
+		return
+	}
 	id := strings.TrimSpace(r.PathValue("id"))
+	if id == "" || len(id) > 32 {
+		writeError(w, http.StatusBadRequest, "invalid candidate id")
+		return
+	}
 	ctx := r.Context()
 	var c ScreeningCandidate
 	var plssRaw, cvRaw []byte

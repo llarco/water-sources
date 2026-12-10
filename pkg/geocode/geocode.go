@@ -153,7 +153,7 @@ func (c *Client) geocodeArcGIS(ctx context.Context, address, magicKey string) (*
 	if resp.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("arcgis geocode HTTP %d", resp.StatusCode)
 	}
-	body, err := io.ReadAll(resp.Body)
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
 	if err != nil {
 		return nil, err
 	}
@@ -214,7 +214,7 @@ func (c *Client) geocodeCensus(ctx context.Context, address string) (*Result, er
 	if resp.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("census HTTP %d", resp.StatusCode)
 	}
-	body, err := io.ReadAll(resp.Body)
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
 	if err != nil {
 		return nil, err
 	}
@@ -272,7 +272,7 @@ func (c *Client) geocodeNominatim(ctx context.Context, address string) (*Result,
 	if resp.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("nominatim HTTP %d", resp.StatusCode)
 	}
-	body, err := io.ReadAll(resp.Body)
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
 	if err != nil {
 		return nil, err
 	}
@@ -364,7 +364,7 @@ func (c *Client) suggestArcGIS(ctx context.Context, query string) ([]Suggestion,
 	if resp.StatusCode != http.StatusOK {
 		return nil, false, fmt.Errorf("arcgis suggest HTTP %d", resp.StatusCode)
 	}
-	body, err := io.ReadAll(resp.Body)
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
 	if err != nil {
 		return nil, false, err
 	}
@@ -497,7 +497,7 @@ func (c *Client) suggestNominatim(ctx context.Context, query string) ([]Suggesti
 	if resp.StatusCode != http.StatusOK {
 		return nil, nil
 	}
-	body, err := io.ReadAll(resp.Body)
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
 	if err != nil {
 		return nil, err
 	}
@@ -551,7 +551,7 @@ func (c *Client) ReverseGeocode(ctx context.Context, lat, lon float64) string {
 	if resp.StatusCode != http.StatusOK {
 		return ""
 	}
-	body, err := io.ReadAll(resp.Body)
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
 	if err != nil {
 		return ""
 	}

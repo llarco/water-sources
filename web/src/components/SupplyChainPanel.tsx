@@ -1,4 +1,5 @@
 import React, { useState } from "react";
+import { safeHttpUrl } from "../utils/url";
 import {
   AlertTriangle,
   ArrowDown,
@@ -304,11 +305,11 @@ const LegalAndAcademicCard: React.FC<{
                     </div>
                     <div className="mt-1 flex items-start justify-between gap-2">
                       <div className="text-xs font-semibold text-white">{rec.title}</div>
-                      {rec.url && (
+                      {safeHttpUrl(rec.url) && (
                         <a
-                          href={rec.url}
+                          href={safeHttpUrl(rec.url)}
                           target="_blank"
-                          rel="noreferrer"
+                          rel="noopener noreferrer"
                           className="shrink-0 rounded-md p-1 text-sky-400 hover:bg-slate-800"
                           title="Open source document"
                         >
@@ -658,11 +659,11 @@ const SystemCard: React.FC<{
           </span>
         )}
 
-        {system.ccrUrl && (
+        {safeHttpUrl(system.ccrUrl) && (
           <a
-            href={system.ccrUrl}
+            href={safeHttpUrl(system.ccrUrl)}
             target="_blank"
-            rel="noreferrer"
+            rel="noopener noreferrer"
             className="inline-flex items-center gap-1 rounded-md border border-sky-500/35 bg-sky-500/10 px-2 py-1 text-[10px] font-medium text-sky-200 hover:bg-sky-500/20"
           >
             <FileText className="h-3 w-3" />
@@ -670,22 +671,22 @@ const SystemCard: React.FC<{
             <ExternalLink className="h-2.5 w-2.5" />
           </a>
         )}
-        {system.earUrl && (
+        {safeHttpUrl(system.earUrl) && (
           <a
-            href={system.earUrl}
+            href={safeHttpUrl(system.earUrl)}
             target="_blank"
-            rel="noreferrer"
+            rel="noopener noreferrer"
             className="inline-flex items-center gap-1 rounded-md border border-slate-700 bg-slate-800/70 px-2 py-1 text-[10px] font-medium text-slate-200 hover:bg-slate-700"
           >
             SWRCB EAR
             <ExternalLink className="h-2.5 w-2.5" />
           </a>
         )}
-        {system.dwwUrl && (
+        {safeHttpUrl(system.dwwUrl) && (
           <a
-            href={system.dwwUrl}
+            href={safeHttpUrl(system.dwwUrl)}
             target="_blank"
-            rel="noreferrer"
+            rel="noopener noreferrer"
             className="inline-flex items-center gap-1 rounded-md border border-slate-700 bg-slate-800/70 px-2 py-1 text-[10px] font-medium text-slate-200 hover:bg-slate-700"
           >
             <ShieldCheck className="h-3 w-3 text-emerald-400" />
@@ -883,11 +884,11 @@ const EnvironmentalContextCard: React.FC<{
                       ) : null}
                     </div>
                   )}
-                  {site.reportUrl && (
+                  {safeHttpUrl(site.reportUrl) && (
                     <a
-                      href={site.reportUrl}
+                      href={safeHttpUrl(site.reportUrl)}
                       target="_blank"
-                      rel="noreferrer"
+                      rel="noopener noreferrer"
                       className="mt-1.5 inline-flex items-center gap-1 text-[10px] font-medium text-sky-400 hover:text-sky-300"
                     >
                       Official {site.source === "epa_superfund" ? "EPA Superfund" : site.source === "dtsc_envirostor" ? "DTSC EnviroStor" : site.source === "epa_pfas_federal" ? "Navy / EPA PFAS" : "USACE FUDS"} Report

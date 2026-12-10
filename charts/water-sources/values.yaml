@@ -18,8 +18,19 @@ autoIngestOnEmpty: "true"
 # Optional comma-separated public hostnames gated behind Postgres-backed access codes
 accessGateHosts: ""
 
+# Optional comma-separated allowlist of internal/admin hostnames (enables fail-closed gating)
+internalAllowedHosts: ""
+
 # Optional comma-separated SSO-authenticated emails allowed to manage access codes on non-gated admin hosts
 adminAllowedEmails: ""
+
+# Optional Cloudflare Access JWT cryptographic verification settings
+cfAccessTeamDomain: ""
+cfAccessAud: ""
+
+# Optional Kubernetes Secret containing ACCESS_SESSION_SECRET, ACCESS_CODE_PEPPER,
+# INGEST_ADMIN_TOKEN, and INTERNAL_ADMIN_TOKEN
+securitySecretName: ""
 
 # Weekly CronJob to refresh SWRCB/SDWIS/EAR/CNRA public datasets
 ingestCron:
