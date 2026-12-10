@@ -73,7 +73,7 @@ func (r *Runner) ingestSABL(ctx context.Context, counties []string) (int, error)
 	for {
 		params := url.Values{}
 		params.Set("where", where)
-		params.Set("orderByFields", "OBJECTID")
+		params.Set("orderByFields", "OBJECTID_1")
 		params.Set("outFields", "SABL_PWSID,WATER_SYSTEM_NUMBER,WATER_SYSTEM_NAME,BOUNDARY_TYPE,VERIFIED_STATUS,COUNTY,POPULATION,SERVICE_CONNECTIONS,REGULATING_AGENCY,FEDERAL_CLASSIFICATION,STATE_CLASSIFICATION,ACTIVITY_STATUS_CD,OWNER_TYPE_CODE,ADDR_LINE_ONE_TXT,ADDR_LINE_TWO_TXT,ADDRESS_CITY_NAME,ADDRESS_ZIP_CODE,AC_PHONE_NUMBER,AC_EMAIL")
 		params.Set("outSR", "4326")
 		params.Set("f", "geojson")

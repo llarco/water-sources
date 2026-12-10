@@ -14,6 +14,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/llarco/water-sources/pkg/catalog"
 )
 
@@ -334,13 +335,28 @@ func (r *Runner) ingestSAFEROutreachLayer24(ctx context.Context) (int, error) {
 		"geometryType":  "esriGeometryEnvelope",
 		"inSR":          "4326",
 		"spatialRel":    "esriSpatialRelIntersects",
-		"orderByFields": "OBJECTID",
+		"orderByFields": "objectid",
 		"outFields":     "water_system_number,water_system_name,county,safer_or_aquifer_status,geometry_source,primary_water_source,pws_federal_type,population,service_connections,latitude,longitude",
-	}, 400, 30)
+	}, 1000, 15)
 	if err != nil {
 		return 0, err
 	}
 	inserted := 0
+	const batchSize = 500
+	batch := &pgx.Batch{}
+	flush := func() {
+		if batch.Len() == 0 {
+			return
+		}
+		br := r.pool.SendBatch(ctx, batch)
+		for i := 0; i < batch.Len(); i++ {
+			if _, err := br.Exec(); err == nil {
+				inserted++
+			}
+		}
+		_ = br.Close()
+		batch = &pgx.Batch{}
+	}
 	for _, f := range feats {
 		pwsid := triageStr(f.Properties, "water_system_number")
 		if pwsid == "" {
@@ -364,7 +380,7 @@ func (r *Runner) ingestSAFEROutreachLayer24(ctx context.Context) (int, error) {
 			}
 			gj = fmt.Sprintf(`{"type":"Point","coordinates":[%.6f,%.6f]}`, lon, lat)
 		}
-		_, err := r.pool.Exec(ctx, `
+		batch.Queue(`
 			INSERT INTO safer_outreach_geometries (
 				pwsid, name, county, safer_status, geometry_source, primary_source,
 				federal_type, population, connections, lat, lon, geom
@@ -388,10 +404,11 @@ func (r *Runner) ingestSAFEROutreachLayer24(ctx context.Context) (int, error) {
 				lon = EXCLUDED.lon,
 				geom = EXCLUDED.geom
 		`, pwsid, name, county, status, geomSrc, primSrc, fedType, pop, conns, lat, lon, gj)
-		if err == nil {
-			inserted++
+		if batch.Len() >= batchSize {
+			flush()
 		}
 	}
+	flush()
 	// Backfill safer_status on water_systems where missing
 	_, _ = r.pool.Exec(ctx, `
 		UPDATE water_systems ws
@@ -410,9 +427,9 @@ func (r *Runner) ingestSSWS(ctx context.Context) (int, error) {
 		"geometryType":  "esriGeometryEnvelope",
 		"inSR":          "4326",
 		"spatialRel":    "esriSpatialRelIntersects",
-		"orderByFields": "OBJECTID",
+		"orderByFields": "objectid",
 		"outFields":     "pwsid,system_nam,county,connection,owner_type,population,physical,admin_city,latitude,longitude,crbin,wq_2023,ws_risk,se_risk",
-	}, 1000, 10)
+	}, 2000, 5)
 	if err != nil {
 		return 0, err
 	}
@@ -494,19 +511,34 @@ func (r *Runner) ingestPLSSDomesticWellRisk(ctx context.Context) (int, error) {
 		"geometryType":  "esriGeometryEnvelope",
 		"inSR":          "4326",
 		"spatialRel":    "esriSpatialRelIntersects",
-		"orderByFields": "OBJECTID",
+		"orderByFields": "objectid",
 		"outFields":     "mtrs,dwr_dm_,crbin,wq_2023,ws_risk,se_risk",
-	}, 800, 40)
+	}, 2000, 20)
 	if err != nil {
 		return 0, err
 	}
 	inserted := 0
+	const batchSize = 500
+	batch := &pgx.Batch{}
+	flush := func() {
+		if batch.Len() == 0 {
+			return
+		}
+		br := r.pool.SendBatch(ctx, batch)
+		for i := 0; i < batch.Len(); i++ {
+			if _, err := br.Exec(); err == nil {
+				inserted++
+			}
+		}
+		_ = br.Close()
+		batch = &pgx.Batch{}
+	}
 	for _, f := range feats {
 		mtrs := triageStr(f.Properties, "mtrs")
 		if mtrs == "" || len(f.Geometry) == 0 || string(f.Geometry) == "null" {
 			continue
 		}
-		_, err := r.pool.Exec(ctx, `
+		batch.Queue(`
 			INSERT INTO plss_domestic_well_risk (
 				mtrs, domestic_wells, combined_risk, wq_risk, ws_risk, se_risk, geom
 			)
@@ -529,10 +561,11 @@ func (r *Runner) ingestPLSSDomesticWellRisk(ctx context.Context) (int, error) {
 			triageStr(f.Properties, "ws_risk"),
 			triageStr(f.Properties, "se_risk"),
 			string(f.Geometry))
-		if err == nil {
-			inserted++
+		if batch.Len() >= batchSize {
+			flush()
 		}
 	}
+	flush()
 	// Assign county & region_code via PostGIS spatial join against county_boundaries.
 	_, _ = r.pool.Exec(ctx, `
 		UPDATE plss_domestic_well_risk p
@@ -1002,7 +1035,7 @@ func (r *Runner) detectAndScoreCandidates(ctx context.Context, counties []string
 		"geometryType":  "esriGeometryEnvelope",
 		"inSR":          "4326",
 		"spatialRel":    "esriSpatialRelIntersects",
-		"orderByFields": "ID",
+		"orderByFields": "ObjectId",
 		"outFields":     "FacilityName,LicenseType,StreetNbr,StreetName,City,County",
 	}, 1000, 10); err == nil {
 		for _, f := range hhsFeats {
