@@ -17,7 +17,11 @@ interface WaterMapProps {
   basemap: BasemapId;
   layers: LayerVisibility;
   triageLayers: TriageLayerVisibility;
+  triageRegion?: string;
+  triageCounty?: string;
+  includeBoundaryGaps?: boolean;
   selectedCandidateId: string | null;
+  selectedCandidateGeometry?: unknown | null;
   overview: OverviewResponse | null;
   lookup: LookupResponse | null;
   selectedItem: SelectedMapItem | null;
@@ -158,7 +162,11 @@ export const WaterMap: React.FC<WaterMapProps> = ({
   basemap,
   layers,
   triageLayers,
+  triageRegion = "ALL",
+  triageCounty = "ALL",
+  includeBoundaryGaps = false,
   selectedCandidateId,
+  selectedCandidateGeometry = null,
   overview,
   lookup,
   selectedItem,
@@ -198,7 +206,11 @@ export const WaterMap: React.FC<WaterMapProps> = ({
     lookup,
     layers,
     triageLayers,
+    triageRegion,
+    triageCounty,
+    includeBoundaryGaps,
     selectedCandidateId,
+    selectedCandidateGeometry,
     selectedItem,
     userLocation,
   });
@@ -208,7 +220,11 @@ export const WaterMap: React.FC<WaterMapProps> = ({
     lookup,
     layers,
     triageLayers,
+    triageRegion,
+    triageCounty,
+    includeBoundaryGaps,
     selectedCandidateId,
+    selectedCandidateGeometry,
     selectedItem,
     userLocation,
   };
@@ -223,17 +239,23 @@ export const WaterMap: React.FC<WaterMapProps> = ({
       lookup: lk,
       layers: vis,
       triageLayers: tVis,
+      triageRegion: tReg,
+      triageCounty: tCnty,
+      includeBoundaryGaps: showGaps,
       selectedCandidateId: selCandId,
+      selectedCandidateGeometry: selCandGeom,
     } = dataRef.current;
     const isViolations = section === "violations";
 
-    const boundariesFC = vis.serviceBoundaries
-      ? (isViolations
-          ? ov?.serviceBoundaries ?? EMPTY_FC
-          : lk
-            ? lk.mapLayers.serviceBoundaries
-            : ov?.serviceBoundaries ?? EMPTY_FC)
-      : EMPTY_FC;
+    const boundariesFC = isViolations
+      ? tVis.registeredBoundaries
+        ? ov?.serviceBoundaries ?? EMPTY_FC
+        : EMPTY_FC
+      : vis.serviceBoundaries
+        ? lk
+          ? lk.mapLayers.serviceBoundaries
+          : ov?.serviceBoundaries ?? EMPTY_FC
+        : EMPTY_FC;
 
     const aqueductsFC =
       !isViolations && vis.aqueducts
@@ -282,6 +304,29 @@ export const WaterMap: React.FC<WaterMapProps> = ({
     setVis("triage-candidates-outline", isViolations && tVis.candidates);
     setVis("triage-candidates-pin", isViolations && tVis.candidates);
     setVis("triage-candidates-selected", isViolations && tVis.candidates && Boolean(selCandId));
+
+    // Apply region / county / bucket filter to MVT candidate layers so map stays clutter-free
+    const candFilters: maplibregl.FilterSpecification[] = [];
+    if (!showGaps) {
+      candFilters.push(["==", ["get", "triageBucket"], "Potential Unregistered System"]);
+    }
+    if (tReg && tReg !== "ALL") {
+      candFilters.push(["==", ["get", "regionCode"], tReg]);
+    }
+    if (tCnty && tCnty !== "ALL") {
+      candFilters.push(["==", ["get", "county"], tCnty]);
+    }
+    const combinedFilter: maplibregl.FilterSpecification | null =
+      candFilters.length === 0
+        ? null
+        : candFilters.length === 1
+          ? candFilters[0]
+          : (["all", ...candFilters] as maplibregl.FilterSpecification);
+    for (const lid of ["triage-candidates-fill", "triage-candidates-outline", "triage-candidates-pin"]) {
+      if (map.getLayer(lid)) {
+        map.setFilter(lid, combinedFilter);
+      }
+    }
     if (map.getLayer("triage-candidates-selected")) {
       map.setFilter("triage-candidates-selected", [
         "==",
@@ -289,6 +334,22 @@ export const WaterMap: React.FC<WaterMapProps> = ({
         selCandId ?? "",
       ]);
     }
+
+    // Highlighted exact area polygon of the currently selected candidate
+    const selGeomFC: GeoJSONCollection =
+      isViolations && selCandGeom
+        ? {
+            type: "FeatureCollection",
+            features: [
+              {
+                type: "Feature",
+                geometry: selCandGeom as { type: string; coordinates: unknown },
+                properties: { candidateId: selCandId ?? "" },
+              },
+            ],
+          }
+        : EMPTY_FC;
+    setSrc("selected-candidate-geom", selGeomFC);
 
     // Environmental / Military Cleanup Sites (EPA Superfund NPL, USACE FUDS, DTSC EnviroStor, EPA DoD PFAS)
     const envRaw =
@@ -1055,6 +1116,42 @@ export const WaterMap: React.FC<WaterMapProps> = ({
         "circle-stroke-width": 2.8,
       },
     });
+
+    // Dedicated glowing polygon highlight for the actively selected site's area in question
+    map.addSource("selected-candidate-geom", {
+      type: "geojson",
+      data: EMPTY_FC as unknown as GeoJSON.GeoJSON,
+    });
+    map.addLayer({
+      id: "selected-candidate-fill",
+      type: "fill",
+      source: "selected-candidate-geom",
+      paint: {
+        "fill-color": "#f43f5e",
+        "fill-opacity": 0.28,
+      },
+    });
+    map.addLayer({
+      id: "selected-candidate-glow",
+      type: "line",
+      source: "selected-candidate-geom",
+      paint: {
+        "line-color": "#fb7185",
+        "line-width": 8,
+        "line-blur": 4,
+        "line-opacity": 0.65,
+      },
+    });
+    map.addLayer({
+      id: "selected-candidate-outline",
+      type: "line",
+      source: "selected-candidate-geom",
+      paint: {
+        "line-color": "#ffffff",
+        "line-width": 2.5,
+        "line-opacity": 0.98,
+      },
+    });
   };
 
   // Register interactive handlers ONCE per MapLibre instance (survives all basemap switches cleanly)
@@ -1556,7 +1653,19 @@ export const WaterMap: React.FC<WaterMapProps> = ({
   useEffect(() => {
     syncDataToMap();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [appSection, overview, lookup, layers, triageLayers, selectedCandidateId, userLocation]);
+  }, [
+    appSection,
+    overview,
+    lookup,
+    layers,
+    triageLayers,
+    triageRegion,
+    triageCounty,
+    includeBoundaryGaps,
+    selectedCandidateId,
+    selectedCandidateGeometry,
+    userLocation,
+  ]);
 
   // Auto fit bounds when a new lookup arrives or fitBounds button is pressed
   useEffect(() => {

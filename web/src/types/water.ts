@@ -484,6 +484,7 @@ export interface ScreeningCandidate {
   hasNaip: boolean;
   lat: number;
   lon: number;
+  geometry?: { type: string; coordinates: unknown };
 }
 
 export interface MissingSABLSystem {
@@ -546,9 +547,10 @@ export interface TriageOverviewResponse {
 
 export interface TriageLayerVisibility {
   candidates: boolean;
+  registeredBoundaries: boolean;
+  plssRisk: boolean;
   saferRisk: boolean;
   ssws: boolean;
-  plssRisk: boolean;
 }
 
 export interface LayerVisibility {

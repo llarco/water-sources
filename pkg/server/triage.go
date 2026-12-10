@@ -85,6 +85,7 @@ type ScreeningCandidate struct {
 	HasNAIP         bool                  `json:"hasNaip"`
 	Lat             float64               `json:"lat"`
 	Lon             float64               `json:"lon"`
+	Geometry        json.RawMessage       `json:"geometry,omitempty"`
 }
 
 // MissingSABLSystem represents an active SWRCB SDWIS system that lacks a SABL boundary polygon.
@@ -235,10 +236,12 @@ func (s *Server) handleTriageOverview(w http.ResponseWriter, r *http.Request) {
 		&resp.Summary.BoundaryGapBucket,
 	)
 
-	// 2. Per-region rollups across all 5 SWRCB regions (always full overview for filter pills)
+	// 2. Per-region rollups across all 5 SWRCB regions (counts potential unregistered systems by default)
 	candByRegion := map[string][2]int{}
 	if rows, err := s.pool.Query(ctx, `
-		SELECT region_code, COUNT(*), COUNT(*) FILTER (WHERE priority_tier = 'High')
+		SELECT region_code,
+			COUNT(*) FILTER (WHERE triage_bucket = 'Potential Unregistered System'),
+			COUNT(*) FILTER (WHERE triage_bucket = 'Potential Unregistered System' AND priority_tier = 'High')
 		FROM screening_candidates GROUP BY region_code
 	`); err == nil {
 		for rows.Next() {
@@ -518,6 +521,7 @@ func (s *Server) handleTriageCandidateDetail(w http.ResponseWriter, r *http.Requ
 	ctx := r.Context()
 	var c ScreeningCandidate
 	var plssRaw, cvRaw []byte
+	var geomRaw string
 	err := s.pool.QueryRow(ctx, `
 		SELECT
 			candidate_id, rank, county, region_code, source_track, triage_bucket,
@@ -527,7 +531,7 @@ func (s *Server) handleTriageCandidateDetail(w http.ResponseWriter, r *http.Requ
 			nearest_pws_km, nearest_pws_name, nearest_pws_id,
 			COALESCE(plss_risk_json, '{}'::jsonb), COALESCE(reasons, '{}'),
 			naip_cv_json, (naip_jpeg IS NOT NULL AND octet_length(naip_jpeg) > 0),
-			lat, lon
+			lat, lon, COALESCE(ST_AsGeoJSON(geom, 5), '')
 		FROM screening_candidates
 		WHERE candidate_id = $1
 	`, id).Scan(
@@ -536,11 +540,14 @@ func (s *Server) handleTriageCandidateDetail(w http.ResponseWriter, r *http.Requ
 		&c.Pop2020, &c.HU2020, &c.DensityHUAcre, &c.LandAcres, &c.ParcelCount, &c.TotalBldgSqFt,
 		&c.UseDescriptions, &c.SampleAddresses, &c.APNs, &c.AssrURL,
 		&c.NearestPWSKm, &c.NearestPWSName, &c.NearestPWSID,
-		&plssRaw, &c.Reasons, &cvRaw, &c.HasNAIP, &c.Lat, &c.Lon,
+		&plssRaw, &c.Reasons, &cvRaw, &c.HasNAIP, &c.Lat, &c.Lon, &geomRaw,
 	)
 	if err != nil {
 		writeError(w, http.StatusNotFound, "candidate not found")
 		return
+	}
+	if geomRaw != "" {
+		c.Geometry = json.RawMessage(geomRaw)
 	}
 	c.PLSSRisk = map[string]any{}
 	if len(plssRaw) > 0 {

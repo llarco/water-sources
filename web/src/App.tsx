@@ -36,6 +36,7 @@ import type {
   LookupResponse,
   OverviewResponse,
   RegionSummary,
+  ScreeningCandidate,
   SelectedMapItem,
   StatusResponse,
   TriageLayerVisibility,
@@ -68,12 +69,15 @@ export const App: React.FC = () => {
   const [triageError, setTriageError] = useState<string | null>(null);
   const [triageRegion, setTriageRegion] = useState<string>("ALL");
   const [triageCounty, setTriageCounty] = useState<string>("ALL");
+  const [includeBoundaryGaps, setIncludeBoundaryGaps] = useState(false);
   const [selectedCandidateId, setSelectedCandidateId] = useState<string | null>(null);
+  const [selectedCandidateDetail, setSelectedCandidateDetail] = useState<ScreeningCandidate | null>(null);
   const [triageLayers, setTriageLayers] = useState<TriageLayerVisibility>({
     candidates: true,
-    saferRisk: true,
-    ssws: true,
+    registeredBoundaries: false,
     plssRisk: false,
+    saferRisk: false,
+    ssws: false,
   });
   const [mobileViolationsOpen, setMobileViolationsOpen] = useState(true);
 
@@ -359,6 +363,7 @@ export const App: React.FC = () => {
       setTriageRegion(code);
       setTriageCounty("ALL");
       setSelectedCandidateId(null);
+      setSelectedCandidateDetail(null);
       if (code === "ALL") {
         setResetViewSeq((s) => s + 1);
         return;
@@ -390,7 +395,11 @@ export const App: React.FC = () => {
         basemap={basemap}
         layers={layers}
         triageLayers={triageLayers}
+        triageRegion={triageRegion}
+        triageCounty={triageCounty}
+        includeBoundaryGaps={includeBoundaryGaps}
         selectedCandidateId={selectedCandidateId}
+        selectedCandidateGeometry={selectedCandidateDetail?.geometry ?? null}
         overview={overview}
         lookup={lookup}
         selectedItem={selectedItem}
@@ -438,10 +447,13 @@ export const App: React.FC = () => {
 
         <div className="pointer-events-auto">
           <LayerControls
+            appSection={appSection}
             basemap={basemap}
             layers={layers}
+            triageLayers={triageLayers}
             onBasemapChange={setBasemap}
             onToggleLayer={handleToggleLayer}
+            onToggleTriageLayer={handleToggleTriageLayer}
           />
         </div>
       </div>
@@ -449,10 +461,13 @@ export const App: React.FC = () => {
       {/* Desktop Top-Right Map Basemap & Layer Controls */}
       <div className="pointer-events-auto absolute right-3 top-3 z-40 hidden lg:block">
         <LayerControls
+          appSection={appSection}
           basemap={basemap}
           layers={layers}
+          triageLayers={triageLayers}
           onBasemapChange={setBasemap}
           onToggleLayer={handleToggleLayer}
+          onToggleTriageLayer={handleToggleTriageLayer}
         />
       </div>
 
@@ -587,14 +602,18 @@ export const App: React.FC = () => {
                 regionsMeta={regions}
                 selectedRegion={triageRegion}
                 selectedCounty={triageCounty}
+                includeBoundaryGaps={includeBoundaryGaps}
                 selectedCandidateId={selectedCandidateId}
                 triageLayers={triageLayers}
                 onSelectRegion={handleSelectTriageRegion}
                 onSelectCounty={(c) => {
                   setTriageCounty(c);
                   setSelectedCandidateId(null);
+                  setSelectedCandidateDetail(null);
                 }}
+                onToggleIncludeBoundaryGaps={() => setIncludeBoundaryGaps((v) => !v)}
                 onSelectCandidateId={setSelectedCandidateId}
+                onSelectedCandidateDetail={setSelectedCandidateDetail}
                 onToggleTriageLayer={handleToggleTriageLayer}
                 onFlyTo={handleFlyTo}
                 onInspectPWSID={runSearchPWSID}
@@ -877,13 +896,13 @@ export const App: React.FC = () => {
               <div className="flex items-center justify-between gap-2 border-b border-slate-800/80 px-4 pb-2">
                 <div className="min-w-0">
                   <div className="truncate text-xs font-bold text-white">
-                    {selectedCandidateId
-                      ? `Inspecting ${selectedCandidateId}`
-                      : "Potential Water Violations"}
+                    {selectedCandidateDetail
+                      ? selectedCandidateDetail.name
+                      : "Potential Unregistered Systems"}
                   </div>
                   <div className="truncate text-[10px] text-slate-400">
                     {triageData
-                      ? `${triageData.summary.totalCandidates.toLocaleString()} flagged · ${triageData.summary.failingPwsCount} SAFER failing`
+                      ? `${triageData.summary.unregisteredBucket.toLocaleString()} unregistered sites · ${triageData.summary.highPriority} high priority`
                       : "SWRCB Regions 2, 3 & 5 screening"}
                   </div>
                 </div>
@@ -900,7 +919,7 @@ export const App: React.FC = () => {
                   ) : (
                     <>
                       <ChevronUp className="h-3.5 w-3.5" />
-                      Queue
+                      Sites
                     </>
                   )}
                 </button>
@@ -914,14 +933,18 @@ export const App: React.FC = () => {
                     regionsMeta={regions}
                     selectedRegion={triageRegion}
                     selectedCounty={triageCounty}
+                    includeBoundaryGaps={includeBoundaryGaps}
                     selectedCandidateId={selectedCandidateId}
                     triageLayers={triageLayers}
                     onSelectRegion={handleSelectTriageRegion}
                     onSelectCounty={(c) => {
                       setTriageCounty(c);
                       setSelectedCandidateId(null);
+                      setSelectedCandidateDetail(null);
                     }}
+                    onToggleIncludeBoundaryGaps={() => setIncludeBoundaryGaps((v) => !v)}
                     onSelectCandidateId={setSelectedCandidateId}
+                    onSelectedCandidateDetail={setSelectedCandidateDetail}
                     onToggleTriageLayer={handleToggleTriageLayer}
                     onFlyTo={handleFlyTo}
                     onInspectPWSID={runSearchPWSID}

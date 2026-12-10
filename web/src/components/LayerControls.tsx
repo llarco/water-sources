@@ -1,12 +1,20 @@
 import React, { useEffect, useRef, useState } from "react";
 import { Layers, Map as MapIcon } from "lucide-react";
-import type { BasemapId, LayerVisibility } from "../types/water";
+import type {
+  AppSection,
+  BasemapId,
+  LayerVisibility,
+  TriageLayerVisibility,
+} from "../types/water";
 
 interface LayerControlsProps {
+  appSection?: AppSection;
   basemap: BasemapId;
   layers: LayerVisibility;
+  triageLayers?: TriageLayerVisibility;
   onBasemapChange: (b: BasemapId) => void;
   onToggleLayer: (k: keyof LayerVisibility) => void;
+  onToggleTriageLayer?: (k: keyof TriageLayerVisibility) => void;
 }
 
 const LAYER_ITEMS: { key: keyof LayerVisibility; label: string; color: string }[] = [
@@ -23,13 +31,26 @@ const LAYER_ITEMS: { key: keyof LayerVisibility; label: string; color: string }[
   { key: "backgroundCanals", label: "Other Regional Canals", color: "bg-slate-400" },
 ];
 
+const VIOLATION_LAYER_ITEMS: {
+  key: keyof TriageLayerVisibility;
+  label: string;
+  color: string;
+}[] = [
+  { key: "candidates", label: "Potential Unregistered Sites", color: "bg-rose-400" },
+  { key: "registeredBoundaries", label: "Registered Boundaries (SABL)", color: "bg-sky-400/70" },
+  { key: "plssRisk", label: "Groundwater Risk (PLSS)", color: "bg-orange-400" },
+];
+
 const BASEMAPS: BasemapId[] = ["dark", "vector", "terrain", "satellite"];
 
 export const LayerControls: React.FC<LayerControlsProps> = ({
+  appSection = "sources",
   basemap,
   layers,
+  triageLayers,
   onBasemapChange,
   onToggleLayer,
+  onToggleTriageLayer,
 }) => {
   const [open, setOpen] = useState(false);
   const wrapRef = useRef<HTMLDivElement>(null);
@@ -106,40 +127,83 @@ export const LayerControls: React.FC<LayerControlsProps> = ({
           </div>
 
           <div className="mb-2 text-[10px] font-semibold uppercase tracking-wider text-slate-400">
-            Map Layers & Legend
+            {appSection === "violations" ? "Violations Map & Legend" : "Map Layers & Legend"}
           </div>
-          <div className="space-y-1">
-            {LAYER_ITEMS.map((item) => (
-              <label
-                key={item.key}
-                className="flex cursor-pointer items-center justify-between rounded-lg px-1.5 py-1 text-xs text-slate-200 hover:bg-slate-800/70"
-              >
-                <span className="flex items-center gap-2">
-                  <span className={`h-2.5 w-2.5 rounded-full ${item.color}`} />
-                  <span>{item.label}</span>
-                </span>
-                <input
-                  type="checkbox"
-                  checked={layers[item.key]}
-                  onChange={() => onToggleLayer(item.key)}
-                  className="h-3.5 w-3.5 accent-sky-400"
-                />
-              </label>
-            ))}
-          </div>
-          <div className="mt-2.5 space-y-1 border-t border-slate-800 pt-2 text-[10px] text-slate-400">
-            <div className="flex items-center gap-2">
-              <span className="inline-block h-0.5 w-6 bg-sky-400" />
-              <span>Solid = Surveyed GIS / Permit-Verified</span>
-            </div>
-            <div className="flex items-center gap-2">
-              <span className="inline-block h-0.5 w-6 border-t-2 border-dashed border-sky-400/80" />
-              <span>Dashed = Underground / Approximate</span>
-            </div>
-            <div className="pt-0.5 text-slate-500">
-              Zoom in to reveal street water mains, DTSC military parcels &amp; PFAS wells.
-            </div>
-          </div>
+          {appSection === "violations" && triageLayers && onToggleTriageLayer ? (
+            <>
+              <div className="space-y-1">
+                {VIOLATION_LAYER_ITEMS.map((item) => (
+                  <label
+                    key={item.key}
+                    className="flex cursor-pointer items-center justify-between rounded-lg px-1.5 py-1 text-xs text-slate-200 hover:bg-slate-800/70"
+                  >
+                    <span className="flex items-center gap-2">
+                      <span className={`h-2.5 w-2.5 rounded-full ${item.color}`} />
+                      <span>{item.label}</span>
+                    </span>
+                    <input
+                      type="checkbox"
+                      checked={triageLayers[item.key]}
+                      onChange={() => onToggleTriageLayer(item.key)}
+                      className="h-3.5 w-3.5 accent-amber-400"
+                    />
+                  </label>
+                ))}
+              </div>
+              <div className="mt-2.5 space-y-1.5 border-t border-slate-800 pt-2 text-[10px] text-slate-400">
+                <div className="flex items-center gap-2">
+                  <span className="h-2.5 w-2.5 rounded-full bg-rose-500" />
+                  <span>High Priority (Score ≥ 70)</span>
+                </div>
+                <div className="flex items-center gap-2">
+                  <span className="h-2.5 w-2.5 rounded-full bg-amber-400" />
+                  <span>Medium Priority (Score 48–69)</span>
+                </div>
+                <div className="flex items-center gap-2">
+                  <span className="h-2.5 w-2.5 rounded-full bg-sky-400" />
+                  <span>Low Priority (&lt; 48)</span>
+                </div>
+                <div className="pt-0.5 text-slate-500">
+                  Click any site to highlight its exact area polygon and review the reasoning.
+                </div>
+              </div>
+            </>
+          ) : (
+            <>
+              <div className="space-y-1">
+                {LAYER_ITEMS.map((item) => (
+                  <label
+                    key={item.key}
+                    className="flex cursor-pointer items-center justify-between rounded-lg px-1.5 py-1 text-xs text-slate-200 hover:bg-slate-800/70"
+                  >
+                    <span className="flex items-center gap-2">
+                      <span className={`h-2.5 w-2.5 rounded-full ${item.color}`} />
+                      <span>{item.label}</span>
+                    </span>
+                    <input
+                      type="checkbox"
+                      checked={layers[item.key]}
+                      onChange={() => onToggleLayer(item.key)}
+                      className="h-3.5 w-3.5 accent-sky-400"
+                    />
+                  </label>
+                ))}
+              </div>
+              <div className="mt-2.5 space-y-1 border-t border-slate-800 pt-2 text-[10px] text-slate-400">
+                <div className="flex items-center gap-2">
+                  <span className="inline-block h-0.5 w-6 bg-sky-400" />
+                  <span>Solid = Surveyed GIS / Permit-Verified</span>
+                </div>
+                <div className="flex items-center gap-2">
+                  <span className="inline-block h-0.5 w-6 border-t-2 border-dashed border-sky-400/80" />
+                  <span>Dashed = Underground / Approximate</span>
+                </div>
+                <div className="pt-0.5 text-slate-500">
+                  Zoom in to reveal street water mains, DTSC military parcels &amp; PFAS wells.
+                </div>
+              </div>
+            </>
+          )}
         </div>
       )}
     </div>
