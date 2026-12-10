@@ -342,6 +342,30 @@ export const PotentialViolationsPanel: React.FC<PotentialViolationsPanelProps> =
             <span className="font-semibold">{activeCandidate.category}</span>
             <span className="text-amber-300/80"> · {activeCandidate.statute}</span>
           </div>
+
+          {/* External Field Investigation Links: Google Maps Satellite + Street View */}
+          <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
+            <a
+              href={`https://maps.google.com/?q=${activeCandidate.lat.toFixed(6)},${activeCandidate.lon.toFixed(6)}&t=k&z=18`}
+              target="_blank"
+              rel="noreferrer"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-sky-500/35 bg-sky-500/15 px-2.5 py-1.5 text-[11px] font-semibold text-sky-200 transition hover:bg-sky-500/25"
+            >
+              <MapPin className="h-3.5 w-3.5 text-sky-400" />
+              Google Maps Satellite
+              <ExternalLink className="h-3 w-3 opacity-80" />
+            </a>
+            <a
+              href={`https://www.google.com/maps/@?api=1&map_action=pano&viewpoint=${activeCandidate.lat.toFixed(6)},${activeCandidate.lon.toFixed(6)}`}
+              target="_blank"
+              rel="noreferrer"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-[11px] font-semibold text-slate-200 transition hover:border-sky-400/50 hover:text-white"
+            >
+              <Eye className="h-3.5 w-3.5 text-amber-300" />
+              Street View
+              <ExternalLink className="h-3 w-3 opacity-75" />
+            </a>
+          </div>
         </div>
 
         {/* Primary Reasoning Card: Why we believe this may be an unregistered water system */}
