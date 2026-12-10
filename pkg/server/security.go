@@ -78,7 +78,10 @@ func (l *ipRateLimiter) allow(ip string) bool {
 }
 
 func clientIP(r *http.Request) string {
-	// Respect X-Forwarded-For left-most public IP (set by reverse proxy / CDN).
+	// Respect CF-Connecting-IP (Cloudflare Tunnel / CDN) and X-Forwarded-For left-most client IP.
+	if cfip := strings.TrimSpace(r.Header.Get("CF-Connecting-IP")); cfip != "" {
+		return cfip
+	}
 	if xff := strings.TrimSpace(r.Header.Get("X-Forwarded-For")); xff != "" {
 		first := strings.TrimSpace(strings.Split(xff, ",")[0])
 		if first != "" {

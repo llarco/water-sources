@@ -43,6 +43,11 @@ type Server struct {
 
 	lookupLimiter  *ipRateLimiter
 	suggestLimiter *ipRateLimiter
+	loginLimiter   *ipRateLimiter
+
+	accessGateHosts  map[string]bool
+	accessKeyMu      sync.Mutex
+	accessSigningKey []byte
 
 	httpRequests  atomic.Int64
 	lookupQueries atomic.Int64
@@ -51,15 +56,17 @@ type Server struct {
 // New creates a configured Server.
 func New(pool *pgxpool.Pool, ingestor *ingest.Runner, staticDir string, ingestCounties []string) *Server {
 	return &Server{
-		pool:           pool,
-		geocoder:       geocode.NewClient(),
-		ingestor:       ingestor,
-		staticDir:      staticDir,
-		ingestCounties: ingestCounties,
-		lookupCache:    newTTLPayloadCache(512),
-		suggestCache:   newTTLPayloadCache(256),
-		lookupLimiter:  newIPRateLimiter(30, 12),
-		suggestLimiter: newIPRateLimiter(60, 20),
+		pool:            pool,
+		geocoder:        geocode.NewClient(),
+		ingestor:        ingestor,
+		staticDir:       staticDir,
+		ingestCounties:  ingestCounties,
+		lookupCache:     newTTLPayloadCache(512),
+		suggestCache:    newTTLPayloadCache(256),
+		lookupLimiter:   newIPRateLimiter(30, 12),
+		suggestLimiter:  newIPRateLimiter(60, 20),
+		loginLimiter:    newIPRateLimiter(6, 10),
+		accessGateHosts: parseAccessGateHosts(os.Getenv("ACCESS_GATE_HOSTS")),
 	}
 }
 
@@ -96,6 +103,13 @@ func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", s.handleHealthz)
 	mux.HandleFunc("GET /metrics", s.handleMetrics)
+	mux.HandleFunc("GET /api/auth/status", s.handleAuthStatus)
+	mux.HandleFunc("POST /api/auth/login", s.handleAuthLogin)
+	mux.HandleFunc("POST /api/auth/logout", s.handleAuthLogout)
+	mux.HandleFunc("GET /api/admin/access-codes", s.handleAdminListAccessCodes)
+	mux.HandleFunc("POST /api/admin/access-codes", s.handleAdminCreateAccessCode)
+	mux.HandleFunc("PATCH /api/admin/access-codes/{id}", s.handleAdminUpdateAccessCode)
+	mux.HandleFunc("DELETE /api/admin/access-codes/{id}", s.handleAdminDeleteAccessCode)
 	mux.HandleFunc("GET /api/status", s.handleStatus)
 	mux.HandleFunc("GET /api/overview", s.handleOverview)
 	mux.HandleFunc("GET /api/lookup", s.handleLookup)
@@ -109,10 +123,10 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/ingest", s.handleTriggerIngest)
 	mux.HandleFunc("/", s.handleSPA)
 
-	return gzipMiddleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	return gzipMiddleware(s.accessGateMiddleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		s.httpRequests.Add(1)
 		mux.ServeHTTP(w, r)
-	}))
+	})))
 }
 
 func writeJSON(w http.ResponseWriter, status int, payload any) {

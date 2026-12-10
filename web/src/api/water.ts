@@ -1,4 +1,7 @@
 import type {
+  AccessCodeRecord,
+  AccessCodesListResponse,
+  AuthStatusResponse,
   GeoJSONCollection,
   LookupResponse,
   OverviewResponse,
@@ -106,4 +109,59 @@ export function fetchTriageCandidateDetail(id: string): Promise<ScreeningCandida
 
 export function triageCandidateNaipUrl(id: string): string {
   return apiUrl(`api/triage/candidates/${encodeURIComponent(id)}/naip.jpg`);
+}
+
+export function fetchAuthStatus(): Promise<AuthStatusResponse> {
+  return fetchJSON<AuthStatusResponse>(apiUrl("api/auth/status"), {
+    credentials: "same-origin",
+  });
+}
+
+export function loginWithAccessCode(code: string): Promise<AuthStatusResponse> {
+  return fetchJSON<AuthStatusResponse>(apiUrl("api/auth/login"), {
+    method: "POST",
+    credentials: "same-origin",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ code }),
+  });
+}
+
+export function logoutAccessSession(): Promise<{ ok: boolean }> {
+  return fetchJSON<{ ok: boolean }>(apiUrl("api/auth/logout"), {
+    method: "POST",
+    credentials: "same-origin",
+  });
+}
+
+export function fetchAdminAccessCodes(): Promise<AccessCodesListResponse> {
+  return fetchJSON<AccessCodesListResponse>(apiUrl("api/admin/access-codes"));
+}
+
+export function createAdminAccessCode(input: {
+  label: string;
+  code?: string;
+  expiresHours?: number;
+}): Promise<{ code: string; record: AccessCodeRecord }> {
+  return fetchJSON<{ code: string; record: AccessCodeRecord }>(apiUrl("api/admin/access-codes"), {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(input),
+  });
+}
+
+export function updateAdminAccessCode(
+  id: number,
+  patch: { enabled?: boolean; label?: string },
+): Promise<{ ok: boolean }> {
+  return fetchJSON<{ ok: boolean }>(apiUrl(`api/admin/access-codes/${id}`), {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(patch),
+  });
+}
+
+export function deleteAdminAccessCode(id: number): Promise<{ ok: boolean }> {
+  return fetchJSON<{ ok: boolean }>(apiUrl(`api/admin/access-codes/${id}`), {
+    method: "DELETE",
+  });
 }

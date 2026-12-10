@@ -553,6 +553,30 @@ export interface TriageLayerVisibility {
   ssws: boolean;
 }
 
+export interface AuthStatusResponse {
+  gated: boolean;
+  authenticated: boolean;
+  publicMode: boolean;
+  adminAllowed: boolean;
+  label?: string;
+}
+
+export interface AccessCodeRecord {
+  id: number;
+  label: string;
+  codePreview: string;
+  enabled: boolean;
+  expiresAt?: string;
+  useCount: number;
+  lastUsedAt?: string;
+  createdAt: string;
+}
+
+export interface AccessCodesListResponse {
+  codes: AccessCodeRecord[];
+  gatedHosts: string[];
+}
+
 export interface LayerVisibility {
   serviceBoundaries: boolean;
   groundwaterBasins: boolean;

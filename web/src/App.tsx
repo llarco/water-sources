@@ -9,19 +9,25 @@ import {
   Database,
   Droplets,
   Home,
+  KeyRound,
   Loader2,
   LocateFixed,
+  LogOut,
   RefreshCw,
   ShieldAlert,
 } from "lucide-react";
 import {
+  fetchAuthStatus,
   fetchOverview,
   fetchStatus,
   fetchTriageOverview,
+  logoutAccessSession,
   lookupAddress,
   lookupCoords,
   lookupPWSID,
 } from "./api/water";
+import { AccessAdminModal } from "./components/AccessAdminModal";
+import { AccessGate } from "./components/AccessGate";
 import { FeatureDetailCard } from "./components/FeatureDetailCard";
 import { HighLevelFlowCard } from "./components/HighLevelFlowCard";
 import { LayerControls } from "./components/LayerControls";
@@ -31,6 +37,7 @@ import { SupplyChainPanel } from "./components/SupplyChainPanel";
 import { WaterMap } from "./components/WaterMap";
 import type {
   AppSection,
+  AuthStatusResponse,
   BasemapId,
   LayerVisibility,
   LookupResponse,
@@ -48,6 +55,9 @@ function isInCoveredRegion(lat: number, lon: number): boolean {
 }
 
 export const App: React.FC = () => {
+  const [auth, setAuth] = useState<AuthStatusResponse | null>(null);
+  const [adminModalOpen, setAdminModalOpen] = useState(false);
+
   const [queryText, setQueryText] = useState("");
   const [loading, setLoading] = useState(false);
   const [locating, setLocating] = useState(false);
@@ -120,8 +130,24 @@ export const App: React.FC = () => {
   }, []);
 
   useEffect(() => {
+    fetchAuthStatus()
+      .then((res) => setAuth(res))
+      .catch(() =>
+        setAuth({
+          gated: false,
+          authenticated: true,
+          publicMode: false,
+          adminAllowed: false,
+        }),
+      );
+  }, []);
+
+  const canLoadData = Boolean(auth && (!auth.gated || auth.authenticated));
+
+  useEffect(() => {
+    if (!canLoadData) return;
     loadInitialData();
-  }, [loadInitialData]);
+  }, [canLoadData, loadInitialData]);
 
   useEffect(() => {
     if (!status?.ingestRunning) return;
@@ -164,7 +190,7 @@ export const App: React.FC = () => {
 
   // Load Potential Violations / Regulatory Triage overview whenever Violations section or filters change
   useEffect(() => {
-    if (appSection !== "violations") return;
+    if (!canLoadData || appSection !== "violations") return;
     let cancelled = false;
     setTriageLoading(true);
     setTriageError(null);
@@ -185,7 +211,7 @@ export const App: React.FC = () => {
     return () => {
       cancelled = true;
     };
-  }, [appSection, triageRegion, triageCounty]);
+  }, [canLoadData, appSection, triageRegion, triageCounty]);
 
   const handleToggleTriageLayer = useCallback((key: keyof TriageLayerVisibility) => {
     setTriageLayers((prev) => ({ ...prev, [key]: !prev[key] }));
@@ -303,6 +329,7 @@ export const App: React.FC = () => {
 
   // On initial mount: support shareable deep links (?address=..., ?pwsid=..., ?region=...).
   useEffect(() => {
+    if (!canLoadData) return;
     const params = new URLSearchParams(window.location.search);
     const initialAddr = params.get("address");
     const initialPwsid = params.get("pwsid");
@@ -313,7 +340,7 @@ export const App: React.FC = () => {
       setQueryText(initialPwsid);
       runSearchPWSID(initialPwsid);
     }
-  }, [runSearchAddress, runSearchPWSID]);
+  }, [canLoadData, runSearchAddress, runSearchPWSID]);
 
   const handleToggleLayer = useCallback((key: keyof LayerVisibility) => {
     setLayers((prev) => ({ ...prev, [key]: !prev[key] }));
@@ -387,6 +414,30 @@ export const App: React.FC = () => {
     setMobileViolationsOpen(true);
   }, []);
 
+  const handleLogout = useCallback(async () => {
+    try {
+      await logoutAccessSession();
+    } catch {
+      // ignore
+    }
+    setAuth((prev) =>
+      prev ? { ...prev, authenticated: false, label: undefined } : prev,
+    );
+  }, []);
+
+  if (!auth) {
+    return (
+      <div className="fixed inset-0 flex items-center justify-center bg-[#090d16] text-xs text-slate-400">
+        <Loader2 className="mr-2 h-4 w-4 animate-spin text-sky-400" />
+        Loading…
+      </div>
+    );
+  }
+
+  if (auth.gated && !auth.authenticated) {
+    return <AccessGate onAuthenticated={(next) => setAuth(next)} />;
+  }
+
   return (
     <div className="fixed inset-0 overflow-hidden bg-[#090d16]">
       {/* Full-bleed MapLibre GL JS Map */}
@@ -436,13 +487,35 @@ export const App: React.FC = () => {
               </div>
             </div>
           </button>
-          <a
-            href="/"
-            title="Home"
-            className="ml-1 rounded-lg p-1 text-slate-400 hover:bg-slate-800 hover:text-white"
-          >
-            <Home className="h-3.5 w-3.5" />
-          </a>
+          {auth.adminAllowed && (
+            <button
+              type="button"
+              onClick={() => setAdminModalOpen(true)}
+              title="Manage Public Access Codes"
+              className="ml-1 rounded-lg p-1 text-slate-400 hover:bg-slate-800 hover:text-sky-300"
+            >
+              <KeyRound className="h-3.5 w-3.5" />
+            </button>
+          )}
+          {!auth.publicMode && (
+            <a
+              href="/"
+              title="Home"
+              className="ml-1 rounded-lg p-1 text-slate-400 hover:bg-slate-800 hover:text-white"
+            >
+              <Home className="h-3.5 w-3.5" />
+            </a>
+          )}
+          {auth.gated && auth.authenticated && (
+            <button
+              type="button"
+              onClick={handleLogout}
+              title="Sign Out"
+              className="ml-1 rounded-lg p-1 text-slate-400 hover:bg-slate-800 hover:text-rose-300"
+            >
+              <LogOut className="h-3.5 w-3.5" />
+            </button>
+          )}
         </div>
 
         <div className="pointer-events-auto">
@@ -529,13 +602,35 @@ export const App: React.FC = () => {
                   Full View
                 </button>
               )}
-              <a
-                href="/"
-                title="Home"
-                className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-800 hover:text-white"
-              >
-                <Home className="h-4 w-4" />
-              </a>
+              {auth.adminAllowed && (
+                <button
+                  type="button"
+                  onClick={() => setAdminModalOpen(true)}
+                  title="Manage Public Access Codes"
+                  className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-800 hover:text-sky-300"
+                >
+                  <KeyRound className="h-4 w-4" />
+                </button>
+              )}
+              {!auth.publicMode && (
+                <a
+                  href="/"
+                  title="Home"
+                  className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-800 hover:text-white"
+                >
+                  <Home className="h-4 w-4" />
+                </a>
+              )}
+              {auth.gated && auth.authenticated && (
+                <button
+                  type="button"
+                  onClick={handleLogout}
+                  title="Sign Out"
+                  className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-800 hover:text-rose-300"
+                >
+                  <LogOut className="h-4 w-4" />
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => setSidebarOpen(false)}
@@ -1125,6 +1220,13 @@ export const App: React.FC = () => {
             onFlyTo={handleFlyTo}
           />
         </div>
+      )}
+      {/* Internal Public Access Code Manager Modal (never rendered on public host) */}
+      {auth.adminAllowed && (
+        <AccessAdminModal
+          open={adminModalOpen}
+          onClose={() => setAdminModalOpen(false)}
+        />
       )}
     </div>
   );

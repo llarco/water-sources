@@ -15,6 +15,9 @@ ingestCounties: ""
 # Automatically run initial data ingest on startup if the database has no water systems yet
 autoIngestOnEmpty: "true"
 
+# Optional comma-separated public hostnames gated behind Postgres-backed access codes
+accessGateHosts: ""
+
 # Weekly CronJob to refresh SWRCB/SDWIS/EAR/CNRA public datasets
 ingestCron:
   enabled: true

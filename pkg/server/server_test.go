@@ -145,3 +145,76 @@ func TestIngestAuthDefaultPrivateOnlyAndBearerToken(t *testing.T) {
 		t.Fatalf("expected valid Bearer token to be authorized")
 	}
 }
+
+func TestAccessGateSigningAndMiddleware(t *testing.T) {
+	key := []byte("0123456789abcdef0123456789abcdef")
+	now := time.Now()
+	tok := signAccessSession(key, 42, now.Add(time.Hour))
+	if id, ok := verifyAccessSessionToken(key, tok, now); !ok || id != 42 {
+		t.Fatalf("expected valid token id=42, got id=%d ok=%v", id, ok)
+	}
+	if _, ok := verifyAccessSessionToken(key, tok+"x", now); ok {
+		t.Fatalf("expected tampered token to fail")
+	}
+	if _, ok := verifyAccessSessionToken(key, tok, now.Add(2*time.Hour)); ok {
+		t.Fatalf("expected expired token to fail")
+	}
+
+	s := &Server{
+		accessGateHosts:  parseAccessGateHosts("public.example.com"),
+		accessSigningKey: key,
+	}
+	okHandler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	})
+	wrapped := s.accessGateMiddleware(okHandler)
+
+	// 1. Public host without session cookie: /api/overview -> 401, /api/admin -> 403, /api/ingest -> 403, / -> 200
+	for _, tc := range []struct {
+		path string
+		want int
+	}{
+		{"/api/overview", http.StatusUnauthorized},
+		{"/api/admin/access-codes", http.StatusForbidden},
+		{"/api/ingest", http.StatusForbidden},
+		{"/metrics", http.StatusForbidden},
+		{"/api/auth/status", http.StatusOK},
+		{"/", http.StatusOK},
+	} {
+		req := httptest.NewRequest(http.MethodGet, tc.path, nil)
+		req.Host = "public.example.com"
+		rec := httptest.NewRecorder()
+		wrapped.ServeHTTP(rec, req)
+		if rec.Code != tc.want {
+			t.Fatalf("public unauth %s: want %d got %d", tc.path, tc.want, rec.Code)
+		}
+	}
+
+	// 2. Public host WITH valid cookie: /api/overview -> 200, /api/admin still -> 403
+	reqAuthed := httptest.NewRequest(http.MethodGet, "/api/overview", nil)
+	reqAuthed.Host = "public.example.com"
+	reqAuthed.AddCookie(&http.Cookie{Name: accessCookieName, Value: tok})
+	recAuthed := httptest.NewRecorder()
+	wrapped.ServeHTTP(recAuthed, reqAuthed)
+	if recAuthed.Code != http.StatusOK {
+		t.Fatalf("public authed /api/overview: want 200 got %d", recAuthed.Code)
+	}
+
+	reqPubAdmin := httptest.NewRequest(http.MethodGet, "/api/admin/access-codes", nil)
+	reqPubAdmin.Host = "public.example.com"
+	reqPubAdmin.AddCookie(&http.Cookie{Name: accessCookieName, Value: tok})
+	recPubAdmin := httptest.NewRecorder()
+	wrapped.ServeHTTP(recPubAdmin, reqPubAdmin)
+	if recPubAdmin.Code != http.StatusForbidden {
+		t.Fatalf("public authed /api/admin: want 403 got %d", recPubAdmin.Code)
+	}
+
+	// 3. Internal host without cookie: bypasses gate cleanly
+	reqInt := httptest.NewRequest(http.MethodGet, "/api/overview", nil)
+	reqInt.Host = "internal.local"
+	recInt := httptest.NewRecorder()
+	wrapped.ServeHTTP(recInt, reqInt)
+	if recInt.Code != http.StatusOK {
+		t.Fatalf("internal /api/overview: want 200 got %d", recInt.Code)
+	}
+}

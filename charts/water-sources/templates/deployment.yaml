@@ -33,6 +33,10 @@ spec:
               value: "{{ .Values.ingestCounties }}"
             - name: AUTO_INGEST_ON_EMPTY
               value: "{{ .Values.autoIngestOnEmpty }}"
+            {{- if .Values.accessGateHosts }}
+            - name: ACCESS_GATE_HOSTS
+              value: "{{ .Values.accessGateHosts }}"
+            {{- end }}
           envFrom:
             - secretRef:
                 name: {{ .Values.dbSecretName }}

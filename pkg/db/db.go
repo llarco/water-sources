@@ -603,4 +603,25 @@ var schemaStatements = []string{
 	`CREATE INDEX IF NOT EXISTS idx_screening_candidates_county ON screening_candidates (UPPER(county))`,
 	`CREATE INDEX IF NOT EXISTS idx_screening_candidates_region ON screening_candidates (region_code)`,
 	`CREATE INDEX IF NOT EXISTS idx_screening_candidates_score ON screening_candidates (composite_score DESC)`,
+
+	// Application settings (e.g. persistent HMAC signing key for guest access sessions)
+	`CREATE TABLE IF NOT EXISTS app_settings (
+		key TEXT PRIMARY KEY,
+		value TEXT NOT NULL,
+		updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+	)`,
+
+	// Public host access codes managed internally via private LAN interface
+	`CREATE TABLE IF NOT EXISTS access_codes (
+		id SERIAL PRIMARY KEY,
+		label TEXT NOT NULL DEFAULT '',
+		code_hash TEXT NOT NULL UNIQUE,
+		code_preview TEXT NOT NULL DEFAULT '',
+		enabled BOOLEAN NOT NULL DEFAULT TRUE,
+		expires_at TIMESTAMPTZ,
+		use_count INTEGER NOT NULL DEFAULT 0,
+		last_used_at TIMESTAMPTZ,
+		created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+	)`,
+	`CREATE INDEX IF NOT EXISTS idx_access_codes_hash ON access_codes (code_hash)`,
 }
